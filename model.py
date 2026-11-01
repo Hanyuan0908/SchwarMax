@@ -15,6 +15,16 @@ SCHWARMAX_FEATURES = (
     'pow_spacing',      # pow_R= / pow_z= ring spacing, STATIC
     'twin_fourier',     # get_model_with_orbit_acc_fourier, symmetrised and carrying v_sys
     'close_inner',      # close_inner= : bin 0 runs 0 -> e_1, closing the midplane/inner slab
+    'dopri5_dense',     # integrates.integrate_adaptive_{barred,batch}_chunked[_fourier]_dopri5: RK5(4) + dense output
+    'integrator_fourier',  # build_model_acc[_meff]_fourier(integrator='bs23'|'dopri5', integrator_rtol, integrator_n_max, n_sub_dense), STATIC
+    'pm_gh',            # integrates.integrate_adaptive_{barred,batch}_chunked[_fourier]_dopri5_pm: + GH sums of the 2 sky-plane components, own bins
+    'mge_cluster',      # mge_model.{mge_potential_cluster, get_phi_m_exact_cluster, make_mge_funcs_cluster}: star-cluster scale MGE potential
+    'admm_scaled',      # nnls.solve_nnls_admm_bootstrap_scaled: the bootstrap ADMM on unit-norm columns
+    'cluster_builder',  # model_cluster: build_model_cluster_pm (MGE + BH + remnants, Fourier 3-D, LOS + PM GH), ICs, deprojection
+    'cluster_vmap',     # build_model_cluster_pm(n_orb_batch=None) = one vmap over every orbit (GPU); returns surface_density_los
+    'cluster_star',     # integrates_star + model_cluster.build_model_cluster_pm_star: per-star kernels a_jk, m_jk on the fly (infinite phi copies)
+    'cluster_star_sym', # build_model_cluster_pm_star_sym: 4 exact images per sample, counter-rotating twin columns, tail ICs
+    'twin_dopri5',      # orbit_traj: get_model_with_orbit_acc_fourier_dopri5 (n_traj knots per step) + sample_orbit_particles
 )
 import jax.scipy as jsp
 from functools import partial
@@ -23,6 +33,7 @@ from utils import (makeRotationMatrix, get_rotation_curve, estimate_orbital_time
                    axisymmetrize_potential)
 from constants import EPSILON
 from integrates import _integrate_adaptive_withtraj_batch_fourier_vmap, _integrate_adaptive_batch_chunked_vmap, _integrate_adaptive_batch_chunked_fourier_vmap, _integrate_adaptive_withtraj_batch_vmap
+from integrates import _integrate_adaptive_batch_chunked_fourier_dopri5_vmap
 from nnls import solve_nnls_admm_bootstrap, solve_nnls_admm
 from jeans import get_w0_new, get_w0_new_improved
 from ghmoments import h_to_V_sigma, h_to_V_sigma_GH
@@ -2059,7 +2070,8 @@ def build_model_acc_meff(density_func, potential_func, acceleration_func, potent
 #  block is still linear in w, just in a different basis.  Rzphi_n_tot means n_ring*n_mode.
 #  See FOURIER_3D_GRID.md.
 # ==============================================================================================
-@partial(jax.jit, static_argnames=('density_func', 'potential_func', 'acceleration_func', 'potential_func_axi', 'density_func_axi', 'num_Vbin', 'Rzphi_n_tot', 'nnls_maxiter', 'n_realizations', 'return_design', 'anisotropy_b', 'mmax', 'nR_f', 'nZ_f', 'log_R', 'log_z', 'n_phi_t', 'n_sub_t', 'sigma_scheme', 'n_phi_equiv', 'pow_R', 'pow_z', 'close_inner'))
+@partial(jax.jit, static_argnames=('density_func', 'potential_func', 'acceleration_func', 'potential_func_axi', 'density_func_axi', 'num_Vbin', 'Rzphi_n_tot', 'nnls_maxiter', 'n_realizations', 'return_design', 'anisotropy_b', 'mmax', 'nR_f', 'nZ_f', 'log_R', 'log_z', 'n_phi_t', 'n_sub_t', 'sigma_scheme', 'n_phi_equiv', 'pow_R', 'pow_z', 'close_inner',
+                                   'integrator', 'integrator_rtol', 'integrator_n_max', 'n_sub_dense'))
 def build_model_acc_fourier(density_func, potential_func, acceleration_func, potential_func_axi,
                     density_func_axi,
                 params_halo_pot, params_disk_rho, dict_data, num_Vbin,
@@ -2073,8 +2085,21 @@ def build_model_acc_fourier(density_func, potential_func, acceleration_func, pot
                 n_phi_t=32, n_sub_t=8, floor_frac_3d=0.06,
                 sigma_scheme='amp', n_phi_equiv=12, pow_R=None, pow_z=None,
                 sigma_frac_m0=None, close_inner=False,
+                integrator='bs23', integrator_rtol=None, integrator_n_max=None, n_sub_dense=4,
                 ):
     """build_model_acc: variant of build_model() taking an explicit `acceleration_func`.
+
+    integrator : 'bs23' (default) or 'dopri5'.  STATIC.  'bs23' is the original Bogacki-Shampine
+        2(3) path, unchanged: rtol 1e-4, N_max = 100 * 50 = 5000 steps, one end-state sample per
+        step.  'dopri5' is integrates' Dormand-Prince 5(4) with dense output (SchwarMAX-OmegaCen,
+        2026-10-21): rtol 2e-5, N_max 1800, n_sub_dense samples per step at weight dt/n_sub_dense
+        -- its galaxy-scale default, which costs 10,800 force evaluations per orbit against
+        15,000.  Do NOT pass the bs23 rtol to dopri5: the same rtol is a different accuracy for a
+        5th-order step.  Everything else (ICs, T_total, dt_init, atol, dt bounds, binning, the
+        validity test) is shared.
+    integrator_rtol, integrator_n_max : None -> the integrator's own default above.  STATIC.
+        N_max must be a multiple of the chunk size, 100.
+    n_sub_dense : dense-output samples per dopri5 step (ignored by bs23).  STATIC.
 
     n_realizations : int, default 4 (the historical hard-coded value -- callers that do not
         pass it are unaffected).  Each seed orbit is jittered into this many copies, which are
@@ -2214,7 +2239,21 @@ def build_model_acc_fourier(density_func, potential_func, acceleration_func, pot
     atol, rtol = 1e-7, 1e-4
     dt_min, dt_max = 1e-5, 0.3
 
-    Rzphi_bin_counts, surface_density, h0, h1, h2, h3, h4, _ = _integrate_adaptive_batch_chunked_fourier_vmap(
+    # integrator= picks the step; 'bs23' leaves every number above as it was.  T_total_batch and
+    # dt_init_batch stay for both: T_total only enters the validity test, since both integrators
+    # run a fixed N_max steps.
+    assert integrator in ('bs23', 'dopri5'), 'integrator must be bs23 or dopri5, not %r' % (integrator,)
+    if integrator == 'dopri5':
+        N_max, rtol = 1800, 2e-5
+        _fourier_integrator_vmap = lambda *a: _integrate_adaptive_batch_chunked_fourier_dopri5_vmap(*a, n_sub_dense)
+    else:
+        _fourier_integrator_vmap = _integrate_adaptive_batch_chunked_fourier_vmap
+    if integrator_n_max is not None:
+        N_max = integrator_n_max
+    if integrator_rtol is not None:
+        rtol = integrator_rtol
+
+    Rzphi_bin_counts, surface_density, h0, h1, h2, h3, h4, _ = _fourier_integrator_vmap(
                         w0_new_batch, acc_fn, pot_fn, N_max, T_total_batch,
                         dt_init_batch, Omega_bar,
                         atol, rtol,    
@@ -2698,7 +2737,8 @@ def get_model_with_orbit_acc_fourier(density_func, potential_func, acceleration_
     'density_func_axi', 'num_Vbin', 'Rzphi_n_tot', 'nnls_maxiter', 'n_realizations',
     'anisotropy_b', 'n_boot_meff', 'jeans_z_int_max', 'err_den_meff',
     'mmax', 'nR_f', 'nZ_f', 'log_R', 'log_z', 'n_phi_t', 'n_sub_t', 'sigma_scheme',
-    'pow_R', 'pow_z', 'close_inner'))
+    'pow_R', 'pow_z', 'close_inner',
+    'integrator', 'integrator_rtol', 'integrator_n_max', 'n_sub_dense'))
 def build_model_acc_meff_fourier(density_func, potential_func, acceleration_func, potential_func_axi,
                          density_func_axi,
                          params_halo_pot, params_disk_rho, dict_data, num_Vbin,
@@ -2713,8 +2753,12 @@ def build_model_acc_meff_fourier(density_func, potential_func, acceleration_func
                          xy_n_grid=jnp.array([60, 40]),
                          nnls_maxiter=200, regularization=1.0, n_realizations=4,
                          anisotropy_b=1.0,
-                         err_den_meff=None, n_boot_meff=None):
+                         err_den_meff=None, n_boot_meff=None,
+                         integrator='bs23', integrator_rtol=None, integrator_n_max=None, n_sub_dense=4):
     """build_model_acc + m_eff.
+
+    integrator, integrator_rtol, integrator_n_max, n_sub_dense : forwarded to
+        build_model_acc_fourier (see there).  The default 'bs23' is the original path.
 
     err_den_meff : fractional error on the surface density used for the m_eff bootstrap.
         Pass the SAME value the likelihood scores with (ERR_DEN_LOGL = 0.03), so chi2 and
@@ -2753,7 +2797,9 @@ def build_model_acc_meff_fourier(density_func, potential_func, acceleration_func
         R_lo_f=R_lo_f, R_hi_f=R_hi_f, z_lo_f=z_lo_f, z_hi_f=z_hi_f,
         n_phi_t=n_phi_t, n_sub_t=n_sub_t, floor_frac_3d=floor_frac_3d,
         sigma_scheme=sigma_scheme, pow_R=pow_R, pow_z=pow_z,
-        sigma_frac_m0=sigma_frac_m0, close_inner=close_inner)
+        sigma_frac_m0=sigma_frac_m0, close_inner=close_inner,
+        integrator=integrator, integrator_rtol=integrator_rtol,
+        integrator_n_max=integrator_n_max, n_sub_dense=n_sub_dense)
 
     # ---- the ingredients, all already built by build_model_acc ---------------------------
     A_Rzphi, A_xy = res['A_Rzphi'], res['A_xy']
