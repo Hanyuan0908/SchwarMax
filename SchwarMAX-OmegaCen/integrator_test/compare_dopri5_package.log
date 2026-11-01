@@ -1,0 +1,25 @@
+A_bar_Omega40 old_ref   done: wall 1.41 s, valid 100%, median periods 28
+A_bar_Omega40 old_half  done: wall 0.70 s, valid 100%, median periods 14
+A_bar_Omega40 old_prod  done: wall 0.24 s, valid 100%, median periods 41
+A_bar_Omega40 new_1e-7  done: wall 0.45 s, valid 100%, median periods 27
+A_bar_Omega40 new_1e-9  done: wall 0.91 s, valid 100%, median periods 25
+B_omegaCen_BH old_ref   done: wall 0.79 s, valid 99%, median periods 34
+B_omegaCen_BH old_half  done: wall 0.40 s, valid 99%, median periods 17
+B_omegaCen_BH new_1e-7  done: wall 0.24 s, valid 100%, median periods 33
+B_omegaCen_BH new_1e-9  done: wall 0.48 s, valid 100%, median periods 33
+== A_bar_Omega40 | reference old_ref: {'valid_frac': 1.0, 'median_periods': 28.26753825949832, 'wall_s': 1.405986917001428}
+  old_half  valid 100% periods    14 wall  0.70s | Rzphi 3.4e-02/1.7e-01 xy 8.7e-02/3.3e-01 h0 8.5e-02/3.4e-01 h1 8.1e-02/3.1e-01 h2 5.4e-02/2.6e-01 h3 5.5e-02/2.0e-01 h4 5.2e-02/2.1e-01 | totals Rzphi 1.0011 xy 1.0000 h0 0.9998
+            summed over orbits: Rzphi 1.1e-02 xy 2.2e-02 h0 2.1e-02 h1 1.9e-02 h2 1.4e-02 h3 1.2e-02 h4 1.2e-02
+  old_prod  valid 100% periods    41 wall  0.24s | Rzphi 1.9e-02/1.6e-01 xy 6.5e-02/3.0e-01 h0 6.5e-02/3.1e-01 h1 6.0e-02/3.0e-01 h2 4.2e-02/2.3e-01 h3 3.9e-02/1.9e-01 h4 4.1e-02/1.9e-01 | totals Rzphi 0.9955 xy 1.0000 h0 1.0001
+            summed over orbits: Rzphi 9.1e-03 xy 2.3e-02 h0 2.2e-02 h1 1.8e-02 h2 1.4e-02 h3 1.2e-02 h4 1.2e-02
+  new_1e-7  valid 100% periods    27 wall  0.45s | Rzphi 1.4e-02/4.7e-02 xy 2.0e-02/8.0e-02 h0 2.0e-02/8.0e-02 h1 1.8e-02/8.2e-02 h2 1.3e-02/6.9e-02 h3 1.2e-02/4.7e-02 h4 1.3e-02/5.4e-02 | totals Rzphi 1.0001 xy 1.0000 h0 1.0001
+            summed over orbits: Rzphi 3.1e-03 xy 7.7e-03 h0 7.0e-03 h1 6.3e-03 h2 4.6e-03 h3 3.9e-03 h4 3.9e-03
+  new_1e-9  valid 100% periods    25 wall  0.91s | Rzphi 1.9e-02/7.1e-02 xy 4.4e-02/1.4e-01 h0 4.5e-02/1.4e-01 h1 4.2e-02/1.4e-01 h2 2.6e-02/1.1e-01 h3 2.7e-02/8.2e-02 h4 2.7e-02/9.3e-02 | totals Rzphi 1.0006 xy 1.0000 h0 0.9999
+            summed over orbits: Rzphi 4.7e-03 xy 1.0e-02 h0 9.8e-03 h1 8.3e-03 h2 6.3e-03 h3 5.4e-03 h4 5.2e-03
+== B_omegaCen_BH | reference old_ref: {'valid_frac': 0.9936708860759493, 'median_periods': 33.801117990151745, 'wall_s': 0.7933609159954358}
+  old_half  valid  99% periods    17 wall  0.40s | Rzphi 3.5e-02/1.7e-01 xy 5.6e-02/3.2e-01 h0 6.1e-02/3.2e-01 h1 3.0e-02/1.2e-01 h2 3.9e-02/1.9e-01 h3 2.4e-02/1.0e-01 h4 3.2e-02/1.6e-01 | totals Rzphi 1.0000 xy 1.0000 h0 0.9997
+            summed over orbits: Rzphi 1.4e-02 xy 2.7e-02 h0 3.4e-02 h1 1.1e-02 h2 2.1e-02 h3 1.0e-02 h4 1.8e-02
+  new_1e-7  valid 100% periods    33 wall  0.24s | Rzphi 1.6e-02/8.5e-02 xy 3.1e-02/1.7e-01 h0 3.1e-02/1.6e-01 h1 1.7e-02/5.8e-02 h2 2.0e-02/9.4e-02 h3 1.5e-02/4.6e-02 h4 1.7e-02/8.2e-02 | totals Rzphi 0.9999 xy 1.0000 h0 1.0000
+            summed over orbits: Rzphi 8.0e-03 xy 1.4e-02 h0 1.7e-02 h1 4.9e-03 h2 1.0e-02 h3 3.9e-03 h4 8.2e-03
+  new_1e-9  valid 100% periods    33 wall  0.48s | Rzphi 1.5e-02/8.1e-02 xy 2.1e-02/1.3e-01 h0 2.0e-02/1.3e-01 h1 1.2e-02/4.5e-02 h2 1.2e-02/8.3e-02 h3 1.0e-02/3.5e-02 h4 1.1e-02/6.8e-02 | totals Rzphi 0.9999 xy 1.0000 h0 1.0000
+            summed over orbits: Rzphi 5.8e-03 xy 1.1e-02 h0 1.4e-02 h1 3.7e-03 h2 8.3e-03 h3 2.9e-03 h4 6.9e-03

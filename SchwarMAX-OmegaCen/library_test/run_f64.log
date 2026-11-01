@@ -1,0 +1,97 @@
+250/12000 orbits, 3 s
+500/12000 orbits, 5 s
+750/12000 orbits, 8 s
+1000/12000 orbits, 11 s
+1250/12000 orbits, 14 s
+1500/12000 orbits, 16 s
+1750/12000 orbits, 19 s
+2000/12000 orbits, 21 s
+2250/12000 orbits, 24 s
+2500/12000 orbits, 27 s
+2750/12000 orbits, 29 s
+3000/12000 orbits, 32 s
+3250/12000 orbits, 34 s
+3500/12000 orbits, 37 s
+3750/12000 orbits, 40 s
+4000/12000 orbits, 43 s
+4250/12000 orbits, 46 s
+4500/12000 orbits, 49 s
+4750/12000 orbits, 52 s
+5000/12000 orbits, 54 s
+5250/12000 orbits, 57 s
+5500/12000 orbits, 60 s
+5750/12000 orbits, 63 s
+6000/12000 orbits, 66 s
+6250/12000 orbits, 70 s
+6500/12000 orbits, 73 s
+6750/12000 orbits, 77 s
+7000/12000 orbits, 81 s
+7250/12000 orbits, 85 s
+7500/12000 orbits, 88 s
+7750/12000 orbits, 92 s
+8000/12000 orbits, 95 s
+8250/12000 orbits, 99 s
+8500/12000 orbits, 102 s
+8750/12000 orbits, 106 s
+9000/12000 orbits, 109 s
+9250/12000 orbits, 113 s
+9500/12000 orbits, 116 s
+9750/12000 orbits, 119 s
+10000/12000 orbits, 123 s
+10250/12000 orbits, 127 s
+10500/12000 orbits, 130 s
+10750/12000 orbits, 133 s
+11000/12000 orbits, 137 s
+11250/12000 orbits, 140 s
+11500/12000 orbits, 144 s
+11750/12000 orbits, 147 s
+12000/12000 orbits, 150 s
+f64 rtol1e-06_N4000: valid 0.9999; periods median 86.3, p10 46.0, min 0.9; max|dE/E| median 9.2e-05, p90 3.3e-04, p99 1.3e-03, worst 4.3e-02; <=1e-4 52%, <=1e-3 99%; 151 s
+256/12000 orbits, 6 s (iterations 26624)
+512/12000 orbits, 12 s (iterations 28672)
+768/12000 orbits, 17 s (iterations 28672)
+1024/12000 orbits, 23 s (iterations 26624)
+1280/12000 orbits, 28 s (iterations 28672)
+1536/12000 orbits, 33 s (iterations 26624)
+1792/12000 orbits, 39 s (iterations 26624)
+2048/12000 orbits, 44 s (iterations 26624)
+2304/12000 orbits, 49 s (iterations 26624)
+2560/12000 orbits, 54 s (iterations 26624)
+2816/12000 orbits, 59 s (iterations 28672)
+3072/12000 orbits, 64 s (iterations 28672)
+3328/12000 orbits, 68 s (iterations 28672)
+3584/12000 orbits, 73 s (iterations 28672)
+3840/12000 orbits, 78 s (iterations 28672)
+4096/12000 orbits, 83 s (iterations 28672)
+4352/12000 orbits, 87 s (iterations 28672)
+4608/12000 orbits, 92 s (iterations 28672)
+4864/12000 orbits, 97 s (iterations 28672)
+5120/12000 orbits, 101 s (iterations 28672)
+5376/12000 orbits, 105 s (iterations 28672)
+5632/12000 orbits, 110 s (iterations 28672)
+5888/12000 orbits, 115 s (iterations 28672)
+6144/12000 orbits, 119 s (iterations 28672)
+6400/12000 orbits, 124 s (iterations 28672)
+6656/12000 orbits, 128 s (iterations 28672)
+6912/12000 orbits, 133 s (iterations 28672)
+7168/12000 orbits, 138 s (iterations 28672)
+7424/12000 orbits, 143 s (iterations 28672)
+7680/12000 orbits, 149 s (iterations 28672)
+7936/12000 orbits, 155 s (iterations 28672)
+8192/12000 orbits, 160 s (iterations 28672)
+8448/12000 orbits, 165 s (iterations 30720)
+8704/12000 orbits, 170 s (iterations 30720)
+8960/12000 orbits, 175 s (iterations 30720)
+9216/12000 orbits, 179 s (iterations 28672)
+9472/12000 orbits, 184 s (iterations 30720)
+9728/12000 orbits, 188 s (iterations 30720)
+9984/12000 orbits, 194 s (iterations 30720)
+10240/12000 orbits, 199 s (iterations 30720)
+10496/12000 orbits, 204 s (iterations 30720)
+10752/12000 orbits, 209 s (iterations 30720)
+11008/12000 orbits, 214 s (iterations 30720)
+11264/12000 orbits, 219 s (iterations 30720)
+11520/12000 orbits, 224 s (iterations 30720)
+11776/12000 orbits, 230 s (iterations 30720)
+12000/12000 orbits, 236 s (iterations 30720)
+reference f64_rtol1e-06_N4000: max|dE/E| median 1.8e-09, p99 3.0e-08, worst 2.4e-06; iterations per batch median 28672, max 30720; 237 s

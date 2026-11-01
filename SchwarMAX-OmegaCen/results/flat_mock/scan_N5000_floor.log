@@ -1,0 +1,8 @@
+ML 0.85x  M_bh   20000: chi2 kin   1949.3  2-D  232.5  3-D    37.3  total   2219.2  valid 0.9974  (97 s, peak 1.24 GB)
+ML 0.92x  M_bh   20000: chi2 kin   1825.1  2-D  207.2  3-D    29.1  total   2061.3  valid 0.9974  (190 s, peak 1.24 GB)
+ML 1.00x  M_bh   20000: chi2 kin   1763.9  2-D  204.9  3-D    24.1  total   1992.9  valid 0.9976  (285 s, peak 1.24 GB)
+ML 1.08x  M_bh   20000: chi2 kin   1816.5  2-D  191.8  3-D    24.4  total   2032.8  valid 0.9970  (381 s, peak 1.24 GB)
+ML 1.15x  M_bh   20000: chi2 kin   1873.2  2-D  207.7  3-D    34.2  total   2115.0  valid 0.9968  (476 s, peak 1.24 GB)
+ML 1.00x  M_bh       0: chi2 kin   1781.6  2-D  211.9  3-D    35.2  total   2028.8  valid 0.9832  (572 s, peak 1.24 GB)
+ML 1.00x  M_bh   10000: chi2 kin   1799.8  2-D  199.8  3-D    19.1  total   2018.7  valid 0.9962  (665 s, peak 1.24 GB)
+ML 1.00x  M_bh   40000: chi2 kin   1808.2  2-D  194.7  3-D    25.7  total   2028.7  valid 0.9986  (759 s, peak 1.24 GB)

@@ -1,0 +1,39 @@
+{
+ "consistency": 7.216449660063518e-16,
+ "accuracy": {
+  "dE_ends": {
+   "median": 1.4837276823831402e-06,
+   "p90": 1.5600128928605635e-05
+  },
+  "dE_dense_mid": {
+   "median": 2.1083390691067905e-06,
+   "p90": 1.937959501540077e-05
+  },
+  "dE_hermite_mid": {
+   "median": 5.291270469776066e-06,
+   "p90": 4.387897907456308e-05
+  },
+  "L1_ends": {
+   "median": 0.04150370227880647,
+   "p90": 0.0779978377214774
+  },
+  "L1_dense4": {
+   "median": 0.010411981843367172,
+   "p90": 0.01560324396690693
+  },
+  "L1_hermite4": {
+   "median": 0.010405194959862113,
+   "p90": 0.015603243966908141
+  }
+ },
+ "speed_s": {
+  "BS23 rtol 1e-6, 7500 steps, 1 sample/step": 1.3772066250094213,
+  "DOPRI5 rtol 1e-7, 1750 steps, integration only": 0.07129037499544211,
+  "DOPRI5 rtol 1e-7, 1750 steps, + 1 interpolated state/step, no binning": 0.08446033301879652,
+  "DOPRI5 rtol 1e-7, 1750 steps, + 4 interpolated states/step, no binning": 0.08943945801001973,
+  "DOPRI5 rtol 1e-7, 1750 steps, + 8 interpolated states/step, no binning": 0.09249529198859818,
+  "DOPRI5 rtol 1e-7, 1750 steps, 1 dense sample/step": 0.28497887501725927,
+  "DOPRI5 rtol 1e-7, 1750 steps, 4 dense samples/step": 0.31811333299265243,
+  "DOPRI5 rtol 1e-7, 1750 steps, 8 dense samples/step": 0.32264533400302753
+ }
+}

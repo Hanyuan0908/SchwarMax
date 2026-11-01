@@ -1,0 +1,35 @@
+started Tue 27 Oct 2026 23:56:28 GMT
+truth_s0: 2056 s, peak RSS 2.50 GB, valid 0.9974, chi2_kin 1796.3; saved /Users/hanyuan/schwarmax_scratch/discrete_test/truth_s0.npz
+truth_s7: 1181 s, peak RSS 2.37 GB, valid 0.9974, chi2_kin 1790.8; saved /Users/hanyuan/schwarmax_scratch/discrete_test/truth_s7.npz
+mbh0_s0: 1196 s, peak RSS 1.91 GB, valid 0.9826, chi2_kin 1818.2; saved /Users/hanyuan/schwarmax_scratch/discrete_test/mbh0_s0.npz
+mbh1e4_s0: 1195 s, peak RSS 1.92 GB, valid 0.9964, chi2_kin 1816.6; saved /Users/hanyuan/schwarmax_scratch/discrete_test/mbh1e4_s0.npz
+mbh3e4_s0: 1188 s, peak RSS 2.14 GB, valid 0.9982, chi2_kin 1811.3; saved /Users/hanyuan/schwarmax_scratch/discrete_test/mbh3e4_s0.npz
+fh 0.05: kernel density / model PM-bin density per bin [(38, 1383, 1.049), (44, 455, 1.063), (48, 57, 1.062), (50, 536, 1.055)]; kernel / MGE by R {'0-1': 1.0602980478918598, '1-3': 1.0444850294835086, '3-5': 1.0371816739504376, '5-10': 1.0151929028643605}
+fh 0.1: kernel density / model PM-bin density per bin [(38, 1383, 1.065), (44, 455, 1.078), (48, 57, 1.079), (50, 536, 1.071)]; kernel / MGE by R {'0-1': 1.0849237475244091, '1-3': 1.066713865602109, '3-5': 1.0543666805637408, '5-10': 1.027406134582943}
+fh 0.2: kernel density / model PM-bin density per bin [(38, 1383, 1.131), (44, 455, 1.143), (48, 57, 1.145), (50, 536, 1.137)]; kernel / MGE by R {'0-1': 1.1615919015465255, '1-3': 1.1393734984369304, '3-5': 1.1218736026974643, '5-10': 1.0894821274225206}
+fh0.05_xi0: ln L -21934.1; time noise sigma(ln L) 5.29, median per star 0.027; n_eff (fitted w) by R {'0-1': 25.92538171311808, '1-3': 29.05989761575668, '3-5': 29.104073011079464, '5-10': 27.387355001625853}; equal w {'0-1': 45.4747211636447, '1-3': 23.074150020954825, '3-5': 25.778398508170845, '5-10': 51.034150275420245}; seed dlnL -5.6 (rms per star 0.303); M_bh 0: dlnL -55.0; M_bh 10000: dlnL -20.4; M_bh 30000: dlnL +6.8
+fh0.05_xi3: ln L -21896.2; time noise sigma(ln L) 2.64, median per star 0.015; n_eff (fitted w) by R {'0-1': 46.993486409723005, '1-3': 46.28730900345185, '3-5': 50.92277087513946, '5-10': 47.60640137560755}; equal w {'0-1': 64.16590843151388, '1-3': 40.4272723765315, '3-5': 45.17419127244327, '5-10': 90.43031732583675}; seed dlnL -8.5 (rms per star 0.159); M_bh 0: dlnL -12.4; M_bh 10000: dlnL +0.6; M_bh 30000: dlnL +8.6
+fh0.1_xi0: ln L -21919.8; time noise sigma(ln L) 4.19, median per star 0.021; n_eff (fitted w) by R {'0-1': 33.863647352469826, '1-3': 33.43467691372861, '3-5': 33.33302587106381, '5-10': 31.509567137768016}; equal w {'0-1': 52.37810963797318, '1-3': 28.86872525941377, '3-5': 29.918720827092066, '5-10': 58.818325121919905}; seed dlnL -6.8 (rms per star 0.259); M_bh 0: dlnL -49.9; M_bh 10000: dlnL -15.8; M_bh 30000: dlnL +8.4
+fh0.1_xi3: ln L -21892.0; time noise sigma(ln L) 2.07, median per star 0.012; n_eff (fitted w) by R {'0-1': 52.46208216815114, '1-3': 52.5198258319043, '3-5': 54.374641883097254, '5-10': 51.60766616089812}; equal w {'0-1': 74.11343506754707, '1-3': 48.34518999123201, '3-5': 51.50937690115059, '5-10': 100.52534438204023}; seed dlnL -8.6 (rms per star 0.136); M_bh 0: dlnL -10.8; M_bh 10000: dlnL +4.2; M_bh 30000: dlnL +8.5
+fh0.2_xi0: ln L -21904.3; time noise sigma(ln L) 3.32, median per star 0.016; n_eff (fitted w) by R {'0-1': 44.01559045609033, '1-3': 44.24031097722893, '3-5': 43.21357109798063, '5-10': 41.66915075103637}; equal w {'0-1': 71.52006096812133, '1-3': 40.33426204222799, '3-5': 41.80541557859276, '5-10': 77.14373391071366}; seed dlnL -7.3 (rms per star 0.203); M_bh 0: dlnL -47.5; M_bh 10000: dlnL -4.0; M_bh 30000: dlnL +5.7
+fh0.2_xi3: ln L -21884.8; time noise sigma(ln L) 1.69, median per star 0.010; n_eff (fitted w) by R {'0-1': 64.24404018029892, '1-3': 63.082108474205214, '3-5': 65.20534127739876, '5-10': 62.931796928079905}; equal w {'0-1': 89.19459297378619, '1-3': 62.94044351645198, '3-5': 62.995749938185725, '5-10': 123.39510736755045}; seed dlnL -8.4 (rms per star 0.111); M_bh 0: dlnL -13.1; M_bh 10000: dlnL +9.3; M_bh 30000: dlnL +5.7
+NNLS test, fh0.1_xi0:
+   NNLS+stars pass 0: ln L half A (fitted) -21878.6, half B (held out) -21887.1, chi2_kin 1837.2
+   NNLS+stars pass 1: ln L half A (fitted) -21853.1, half B (held out) -21873.4, chi2_kin 1886.8
+   NNLS+stars pass 2: ln L half A (fitted) -21845.2, half B (held out) -21874.4, chi2_kin 1926.6
+   NNLS+stars pass 3: ln L half A (fitted) -21845.8, half B (held out) -21881.1, chi2_kin 1952.5
+   NNLS+stars pass 4: ln L half A (fitted) -21848.0, half B (held out) -21887.4, chi2_kin 1967.6
+   NNLS+stars pass 5: ln L half A (fitted) -21849.2, half B (held out) -21891.4, chi2_kin 1976.0
+   NNLS+stars pass 6: ln L half A (fitted) -21849.3, half B (held out) -21893.5, chi2_kin 1980.6
+   NNLS+stars pass 7: ln L half A (fitted) -21849.0, half B (held out) -21894.6, chi2_kin 1983.0
+NNLS test, fh0.1_xi3:
+   NNLS+stars pass 0: ln L half A (fitted) -21869.1, half B (held out) -21873.1, chi2_kin 1837.5
+   NNLS+stars pass 1: ln L half A (fitted) -21864.1, half B (held out) -21873.1, chi2_kin 1885.4
+   NNLS+stars pass 2: ln L half A (fitted) -21871.3, half B (held out) -21883.4, chi2_kin 1920.8
+   NNLS+stars pass 3: ln L half A (fitted) -21880.6, half B (held out) -21894.4, chi2_kin 1942.7
+   NNLS+stars pass 4: ln L half A (fitted) -21887.4, half B (held out) -21902.2, chi2_kin 1955.2
+   NNLS+stars pass 5: ln L half A (fitted) -21891.3, half B (held out) -21906.7, chi2_kin 1962.0
+   NNLS+stars pass 6: ln L half A (fitted) -21893.3, half B (held out) -21909.0, chi2_kin 1965.6
+   NNLS+stars pass 7: ln L half A (fitted) -21894.2, half B (held out) -21910.1, chi2_kin 1967.4
+wrote /Users/hanyuan/Library/CloudStorage/Dropbox/python_script/SchwarMAX/SchwarMAX-OmegaCen/results/discrete_test/analysis_truth_s0.json
+finished Wed 28 Oct 2026 01:52:04 GMT, exit 0

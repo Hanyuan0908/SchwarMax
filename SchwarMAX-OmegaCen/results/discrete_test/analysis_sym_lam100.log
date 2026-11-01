@@ -1,0 +1,23 @@
+sym_truth_s0 base: 5000 cols, chi2_kin 1949.1, chi2_dens 261.7, weights' n_eff 1712; xi 0: lnL -21895.1 bias 25.5 time 2.61 n_eff med 63.8 p10 25.1 fast 39.9/10.0; xi 3: lnL -21881.8 bias 11.9 time 1.29 n_eff med 97.8 p10 45.7 fast 64.6/21.7
+sym_truth_s0 all: 11000 cols, chi2_kin 1923.5, chi2_dens 257.2, weights' n_eff 3433; xi 0: lnL -21878.6 bias 18.5 time 1.54 n_eff med 91.3 p10 34.5 fast 69.8/18.8; xi 3: lnL -21870.3 bias 8.9 time 0.75 n_eff med 151.2 p10 58.2 fast 109.3/31.3
+sym_truth_s7 base: 5000 cols, chi2_kin 1954.8, chi2_dens 265.1, weights' n_eff 1739; xi 0: lnL -21882.7 bias 27.0 time 3.29 n_eff med 58.3 p10 24.1 fast 36.8/11.0; xi 3: lnL -21869.2 bias 12.2 time 1.70 n_eff med 91.8 p10 43.2 fast 68.1/21.8
+sym_truth_s7 all: 11000 cols, chi2_kin 1935.9, chi2_dens 259.8, weights' n_eff 3516; xi 0: lnL -21873.5 bias 18.3 time 1.59 n_eff med 99.4 p10 38.6 fast 57.2/15.2; xi 3: lnL -21865.4 bias 8.8 time 0.78 n_eff med 160.8 p10 69.4 fast 95.7/31.1
+sym_mbh0_s0 base: 5000 cols, chi2_kin 1975.9, chi2_dens 298.9, weights' n_eff 1715; xi 0: lnL -21957.2 bias 31.3 time 3.79 n_eff med 65.9 p10 18.7 fast 33.5/6.2; xi 3: lnL -21906.6 bias 13.9 time 2.38 n_eff med 109.1 p10 34.4 fast 61.4/15.1
+sym_mbh0_s0 all: 11000 cols, chi2_kin 1937.0, chi2_dens 302.3, weights' n_eff 3520; xi 0: lnL -21929.6 bias 21.9 time 2.83 n_eff med 106.8 p10 36.5 fast 60.9/12.2; xi 3: lnL -21891.9 bias 10.8 time 1.55 n_eff med 178.3 p10 64.0 fast 112.7/29.8
+sym_mbh1e4_s0 base: 5000 cols, chi2_kin 1975.8, chi2_dens 255.5, weights' n_eff 1731; xi 0: lnL -21887.3 bias 27.7 time 3.13 n_eff med 63.2 p10 25.9 fast 39.5/10.2; xi 3: lnL -21869.0 bias 12.6 time 1.71 n_eff med 95.1 p10 46.6 fast 71.6/22.4
+sym_mbh1e4_s0 all: 11000 cols, chi2_kin 1948.9, chi2_dens 259.7, weights' n_eff 3492; xi 0: lnL -21875.5 bias 17.8 time 2.05 n_eff med 97.1 p10 37.4 fast 71.1/20.2; xi 3: lnL -21863.2 bias 8.4 time 0.92 n_eff med 147.7 p10 69.1 fast 126.7/46.2
+sym_mbh3e4_s0 base: 5000 cols, chi2_kin 1964.0, chi2_dens 247.3, weights' n_eff 1680; xi 0: lnL -21904.5 bias 25.7 time 3.40 n_eff med 63.3 p10 23.3 fast 29.7/10.2; xi 3: lnL -21888.2 bias 11.7 time 1.69 n_eff med 100.9 p10 42.2 fast 47.9/18.0
+sym_mbh3e4_s0 all: 11000 cols, chi2_kin 1933.0, chi2_dens 250.1, weights' n_eff 3379; xi 0: lnL -21899.7 bias 17.5 time 1.51 n_eff med 101.3 p10 32.2 fast 47.8/15.9; xi 3: lnL -21885.6 bias 9.9 time 0.72 n_eff med 158.4 p10 56.0 fast 72.8/28.4
+
+bias-corrected ln L differences against the truth (seed: same model, other ICs):
+  base   xi0: sym_truth_s7: +14.0, sym_mbh0_s0: -56.2, sym_mbh1e4_s0: +10.1, sym_mbh3e4_s0: -9.1
+  base   xi3: sym_truth_s7: +12.8, sym_mbh0_s0: -22.9, sym_mbh1e4_s0: +13.4, sym_mbh3e4_s0: -6.6
+  all    xi0: sym_truth_s7: +4.9, sym_mbh0_s0: -47.7, sym_mbh1e4_s0: +2.4, sym_mbh3e4_s0: -22.1
+  all    xi3: sym_truth_s7: +4.9, sym_mbh0_s0: -19.7, sym_mbh1e4_s0: +6.6, sym_mbh3e4_s0: -14.3
+
+NNLS with the stars (truth; fitted on half A, scored on half B):
+  base xi0: ln L_B -21897.5 -> -21778.7 (gain +118.7); A - B 37.9; chi2_kin 1949.1 -> 1987.7; objective 46010 45876 45820 45794 45781 45774 45771 45769 45768
+  base xi3: ln L_B -21881.9 -> -21806.8 (gain +75.1); A - B 9.5; chi2_kin 1949.1 -> 1970.0; objective 45977 45903 45875 45864 45858 45855 45854 45854 45853
+  all  xi0: ln L_B -21879.5 -> -21770.5 (gain +109.0); A - B 22.8; chi2_kin 1923.5 -> 1953.5; objective 45941 45834 45786 45762 45749 45742 45738 45736 45735
+  all  xi3: ln L_B -21870.8 -> -21809.4 (gain +61.4); A - B 6.1; chi2_kin 1923.5 -> 1939.5; objective 45921 45868 45847 45837 45831 45828 45825 45824 45823
+wrote /Users/hanyuan/Library/CloudStorage/Dropbox/python_script/SchwarMAX/SchwarMAX-OmegaCen/results/discrete_test/analysis_sym_sym_truth_s0_lam100.json

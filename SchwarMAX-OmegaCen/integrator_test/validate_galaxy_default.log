@@ -1,0 +1,16 @@
+== regular path (reference: BS2(3) rtol 1e-7, 30000 steps; periods 39.4)
+  old_half     valid 100% periods  19.8 wall  0.69s | per orbit median Rzphi 2.1e-02 xy 6.3e-02 h0 6.4e-02 h1 5.8e-02 h2 4.1e-02 h3 3.9e-02 h4 3.8e-02
+               summed over orbits Rzphi 7.1e-03 xy 1.7e-02 h0 1.6e-02 h1 1.3e-02 h2 1.1e-02 h3 8.1e-03 h4 9.8e-03 | totals Rzphi 1.0033 xy 1.0000 h0 0.9999
+  old_prod     valid 100% periods  41.3 wall  0.23s | per orbit median Rzphi 1.5e-02 xy 5.6e-02 h0 5.6e-02 h1 5.3e-02 h2 3.6e-02 h3 3.4e-02 h4 3.5e-02
+               summed over orbits Rzphi 5.9e-03 xy 1.8e-02 h0 1.8e-02 h1 1.5e-02 h2 1.2e-02 h3 1.1e-02 h4 1.1e-02 | totals Rzphi 0.9981 xy 1.0000 h0 0.9998
+  new_default  valid 100% periods  47.5 wall  0.27s | per orbit median Rzphi 1.3e-02 xy 3.6e-02 h0 3.6e-02 h1 3.2e-02 h2 2.3e-02 h3 2.1e-02 h4 2.3e-02
+               summed over orbits Rzphi 5.7e-03 xy 1.4e-02 h0 1.3e-02 h1 1.1e-02 h2 8.0e-03 h3 6.8e-03 h4 7.7e-03 | totals Rzphi 0.9965 xy 1.0000 h0 1.0004
+== fourier path (reference: BS2(3) rtol 1e-7, 30000 steps; periods 39.4)
+  old_half     valid 100% periods  19.8 wall  0.64s | per orbit median Rzphi 9.8e-02 xy 6.3e-02 h0 6.4e-02 h1 5.8e-02 h2 4.1e-02 h3 3.9e-02 h4 3.8e-02
+               summed over orbits Rzphi 3.1e-02 xy 1.7e-02 h0 1.6e-02 h1 1.3e-02 h2 1.1e-02 h3 8.1e-03 h4 9.8e-03 | totals Rzphi 1.0085 xy 1.0000 h0 0.9999
+  old_prod     valid 100% periods  41.3 wall  0.21s | per orbit median Rzphi 1.4e-01 xy 5.6e-02 h0 5.6e-02 h1 5.3e-02 h2 3.6e-02 h3 3.4e-02 h4 3.5e-02
+               summed over orbits Rzphi 5.3e-02 xy 1.8e-02 h0 1.8e-02 h1 1.5e-02 h2 1.2e-02 h3 1.1e-02 h4 1.1e-02 | totals Rzphi 0.9892 xy 1.0000 h0 0.9998
+  new_default  valid 100% periods  47.5 wall  0.24s | per orbit median Rzphi 6.2e-02 xy 3.6e-02 h0 3.6e-02 h1 3.2e-02 h2 2.3e-02 h3 2.1e-02 h4 2.3e-02
+               summed over orbits Rzphi 2.5e-02 xy 1.4e-02 h0 1.3e-02 h1 1.1e-02 h2 8.0e-03 h3 6.8e-03 h4 7.7e-03 | totals Rzphi 0.9969 xy 1.0000 h0 1.0004
+E_J old_prod     forces 15000 | periods 41.3 | samples 3922 | max|dEJ/EJ| median 1.0e-03 p90 2.3e-03 worst 8.4e-03 | valid 100%
+E_J new_default  forces 10800 | periods 47.5 | samples 5528 | max|dEJ/EJ| median 6.1e-05 p90 2.0e-04 worst 1.0e-03 | valid 100%

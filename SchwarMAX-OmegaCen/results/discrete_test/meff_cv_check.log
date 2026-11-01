@@ -1,0 +1,3 @@
+sym_truth_s0 lambda 1: 5-fold CV optimism of the star term 153.8 (per star 0.0633); bootstrap m_eff_star 111.3 +- 1.7
+sym_truth_s0 lambda 100: 5-fold CV optimism of the star term 121.0 (per star 0.0498); bootstrap m_eff_star 92.2 +- 1.1
+sym_truth_s0 lambda 1: 10-fold CV optimism of the star term 155.2 (per star 0.0638); bootstrap m_eff_star 111.3 +- 1.7

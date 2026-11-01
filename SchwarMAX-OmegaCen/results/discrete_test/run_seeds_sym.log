@@ -1,0 +1,10 @@
+started Wed 28 Oct 2026 16:30:45 GMT
+sym_mbh1e4_s7: 11000 columns, 1929 s, peak RSS 3.03 GB, valid 0.9971, chi2_kin 1731.3; saved /Users/hanyuan/schwarmax_scratch/discrete_test/sym_mbh1e4_s7.npz
+sym_mbh3e4_s7: 11000 columns, 15378 s, peak RSS 4.42 GB, valid 0.9989, chi2_kin 1737.8; saved /Users/hanyuan/schwarmax_scratch/discrete_test/sym_mbh3e4_s7.npz
+sym_truth_s1: 11000 columns, 2116 s, peak RSS 3.47 GB, valid 0.9971, chi2_kin 1711.5; saved /Users/hanyuan/schwarmax_scratch/discrete_test/sym_truth_s1.npz
+sym_mbh1e4_s1: 11000 columns, 1885 s, peak RSS 2.89 GB, valid 0.9971, chi2_kin 1730.7; saved /Users/hanyuan/schwarmax_scratch/discrete_test/sym_mbh1e4_s1.npz
+sym_mbh3e4_s1: 11000 columns, 1880 s, peak RSS 3.07 GB, valid 0.9980, chi2_kin 1736.1; saved /Users/hanyuan/schwarmax_scratch/discrete_test/sym_mbh3e4_s1.npz
+sym_truth_s2: 11000 columns, 1844 s, peak RSS 3.14 GB, valid 0.9987, chi2_kin 1728.5; saved /Users/hanyuan/schwarmax_scratch/discrete_test/sym_truth_s2.npz
+sym_mbh1e4_s2: 11000 columns, 1741 s, peak RSS 3.47 GB, valid 0.9984, chi2_kin 1738.1; saved /Users/hanyuan/schwarmax_scratch/discrete_test/sym_mbh1e4_s2.npz
+sym_mbh3e4_s2: 11000 columns, 1749 s, peak RSS 3.31 GB, valid 0.9985, chi2_kin 1731.0; saved /Users/hanyuan/schwarmax_scratch/discrete_test/sym_mbh3e4_s2.npz
+finished Thu 29 Oct 2026 00:26:47 GMT, exit 0
