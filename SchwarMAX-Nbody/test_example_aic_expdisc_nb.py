@@ -9,8 +9,10 @@ then cells 4 (density + the five callables), 6 (load + flip), 8 (config + likeli
   3. the acceleration closure against -grad of the potential closure
   4. the m=0 closures against a 256-angle average of the full density / potential
   5. the likelihood VMAPPED over two thetas (what the minimiser and emcee do) is finite
-  6. cell 17 (emcee) + cell 18 (corner) on a STUB likelihood: the start ball, the HDF5 backend,
-     RESUME continuing a chain bit-for-bit, the results pickle, the corner cell
+  6. the emcee cell + the corner cell after it (cells 17 and 18 in the 19-cell notebooks; found by
+     the cell's EMCEE_STEPS line, so the 22-cell demo notebook works too) on a STUB likelihood: the
+     start ball, the HDF5 backend, RESUME continuing a chain bit-for-bit, the results pickle, the
+     corner cell
 
     python test_example_aic_expdisc_nb.py [--nsamples 600]
 """
@@ -171,9 +173,13 @@ G['SIGMA_AMPLIFY'] = 1.0
 G['S2_ADOPTED'] = G['S2']
 _t0, _s0 = jnp.asarray(th), jnp.asarray([0.05, 0.03, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.1, 0.05, 0.1, 0.3])
 G['model_likelihood'] = lambda t, dd, nv, nr, sigma_amplify=1.0: -0.5 * jnp.sum(((t - _t0) / _s0) ** 2)
-s17 = cell(17).replace("subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '--no-deps', 'emcee'], check=False)", '')
-assert 'pip' not in s17
 import re
+# the emcee cell is the one that sets EMCEE_STEPS; the corner cell follows it
+_ie = [i for i in range(len(nb['cells'])) if re.search(r'^EMCEE_STEPS\s*=', cell(i), flags=re.M)]
+assert len(_ie) == 1, 'expected exactly one emcee cell, found %s' % _ie
+I_EMCEE = _ie[0]
+s17 = cell(I_EMCEE).replace("subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '--no-deps', 'emcee'], check=False)", '')
+assert 'pip' not in s17
 # the user tunes EMCEE_STEPS, so match whatever value the cell carries
 _steps = lambda n: re.subn(r'^EMCEE_STEPS(\s*)=\s*\d+', r'EMCEE_STEPS\1= %d' % n, s17, flags=re.M)
 _s300, _n = _steps(300)
@@ -185,7 +191,7 @@ c500 = np.array(G['chain'])
 _W = int(G['EMCEE_WALKERS'])
 assert c300.shape == (300, _W, 12) and c500.shape == (500, _W, 12), (c300.shape, c500.shape)
 assert np.array_equal(c500[:300], c300), 'RESUME did not continue the stored chain'
-exec(compile(cell(18), '<cell 18>', 'exec'), G)
+exec(compile(cell(I_EMCEE + 1), '<cell %d>' % (I_EMCEE + 1), 'exec'), G)
 fs = G['flat_samples']
 z = (fs.mean(0) - th) / np.asarray(_s0)
 print('\n6. emcee on a stub Gaussian: 300 + 500 resumed steps, chain continued bit-for-bit; '

@@ -28,6 +28,12 @@ PINNED = {
     'SchwarMAX_Nbody_AIC_expdisc_field_den3.ipynb': (-57.335625, -58.962715),
     # added 2026-10-21: the cheap (dAIC + MCMC only) copy of den3 -- it must stay the SAME likelihood
     'SchwarMAX_Nbody_AIC_expdisc_field_den3_mcmc_only.ipynb': (-57.335625, -58.962715),
+    # added 2026-10-21: the same with the Dormand-Prince 5(4) integrator (integrator='dopri5') at
+    # n_sub_dense = 2 -- this entry pins the DOPRI5 path; the four above pin the BS2(3) one.  Two runs
+    # identical.  (n_sub 4, retired the same day, pinned -57.681004 / -56.368.)
+    'SchwarMAX_Nbody_AIC_expdisc_field_den3_dp5_nsub2_mcmc_only.ipynb': (-59.50556, -57.69824),
+    # added 2026-10-22: the demonstration notebook -- the best model, so the SAME likelihood as the line above
+    'example_schwarmax_aic.ipynb': (-59.50556, -57.69824),
 }
 
 failed = []

@@ -317,3 +317,343 @@ Append-only. History before 2026-10-20 is in the PHANGS workspace's `COLLAB_PROG
   so it does not depend on ERR_DEN_LOGL.
 - **Fixed (cosmetic):** cell 9's markdown no longer refers to the scans or to chi2_report output.
   The loader prints i_true / i_fit like the original minimiser cell.
+
+## 2026-10-21 — NOTE FOR THIS WORKSTREAM: a faster, more accurate integrator to try (from SchwarMAX-OmegaCen)
+
+**What is new in `integrates.py`.**
+- Dormand–Prince 5(4) with 4th-order dense output, as drop-in counterparts of the BS2(3) chunked integrators:
+  - regular grid: `integrate_adaptive_barred_chunked_dopri5`, `integrate_adaptive_batch_chunked_dopri5`,
+    `_integrate_adaptive_batch_chunked_dopri5_vmap`;
+  - Fourier rings (the AIC path): `integrate_adaptive_barred_chunked_fourier_dopri5`,
+    `integrate_adaptive_batch_chunked_fourier_dopri5`, `_integrate_adaptive_batch_chunked_fourier_dopri5_vmap`.
+- Same arguments and outputs as the BS2(3) versions, plus `n_sub` as the LAST argument (static, default 4).
+- Feature flag: `'dopri5_dense'`.
+- No existing function changed; the regression gate passed.
+- Nothing in `model.py` calls them yet.
+
+**Settings for galaxies.**
+- `rtol = 2e-5` (now the default of the new functions), `N_max = 1800`, `n_sub = 4`.
+- Keep `atol = 1e-7`, `dt_min = 1e-5`, `dt_max = 0.3`, `dt_init = T_orb/100` and `T_total = 50 T_orb`.
+- Do NOT reuse rtol = 1e-4: the same rtol means a different accuracy for a 5th-order step.
+- `N_max` must be a multiple of `chunk_size`. The new functions raise a ValueError otherwise; the old ones
+  silently run fewer steps. The builders' `chunk_size = 100` is fine.
+
+**How to try it in `build_model_acc_fourier`** (model.py ~2210–2229; best in a copy, since builders are add-only):
+1. Set `N_max = 1800` instead of `N_step_per_orb * N_dynamical_time` (5000), and `rtol = 2e-5`.
+2. Leave `T_total_batch` and `dt_init_batch` as they are.
+3. Call `_integrate_adaptive_batch_chunked_fourier_dopri5_vmap(...)` instead of
+   `_integrate_adaptive_batch_chunked_fourier_vmap(...)`, with the same arguments plus `4` after
+   `close_inner`.
+
+**Measured on an analytic rotating-bar stand-in** (NFW + MN + logarithmic bar, Omega 40/Gyr, 300 orbits; the
+builders' atol and dt bounds; CPU):
+
+| | BS2(3) rtol 1e-4, 5000 steps (now) | DOPRI5 rtol 2e-5, 1800 steps |
+|---|---|---|
+| force evaluations per orbit | 15,000 | 10,800 |
+| circular periods completed (median) | 41 | 47 |
+| weighted samples per orbit (before the 4 images) | 3,922 | 5,528 |
+| max \|dE_J/E_J\|: median / p90 / worst | 1.0e-3 / 2.3e-3 / 8.4e-3 | 6.1e-5 / 2.0e-4 / 1.0e-3 |
+| library vs BS2(3) at rtol 1e-7, per orbit (median) | 1.5–5.6% | 1.3–3.6% |
+| library summed over orbits | 0.6–1.8% | 0.6–1.4% |
+| Fourier ring coefficients, per orbit / summed | 14% / 5.3% | 6.2% / 2.5% |
+
+- Totals (surface density, h0) agree to 0.04%.
+- CPU wall time was ~15% higher here: there are fewer force evaluations, but more samples to bin, and the
+  analytic potential is cheap. With the CylSpline potential and on the GPU it should be cheaper, so please time
+  it. `n_sub = 2` halves the binning.
+
+**Worth checking on the N-body.**
+1. The E_J drift distribution with the CylSpline potential.
+2. Design-matrix agreement with the BS2(3) path at tight rtol.
+3. logL at the truth and the chain's behaviour. The gate pins only the BS2(3) path; a DOPRI5 path needs its own
+   pinned values.
+4. GPU timing.
+
+Scripts: `SchwarMAX-OmegaCen/integrator_test/{validate_galaxy_default,compare_dopri5_package,ej_conservation,rtol_budget_scan}.py`.
+Details: `docs/devlog_omegacen.md`.
+
+**float32 (the GPU precision) — checked 2026-10-21 (`float32_check.py`):** these settings hold. E_J drift
+median / p90 / worst 6.2e-5 / 2.0e-4 / 1.5e-3 (production BS2(3): 1.0e-3 / 2.4e-3 / 7.3e-3), 48 periods.
+Kahan summation changes nothing at this tolerance, so it is not needed. Star clusters with a central
+black hole need different treatment in float32 (see `devlog_omegacen.md`).
+
+### 2026-10-21 — the Dormand–Prince 5(4) integrator in the projected scheme (NOT committed yet)
+
+- **Package (add-only):** `build_model_acc_fourier` and `build_model_acc_meff_fourier` gain STATIC
+  `integrator='bs23'|'dopri5'`, `integrator_rtol=None`, `integrator_n_max=None`, `n_sub_dense=4`.
+  - The default 'bs23' is the old path: the gate passes on all four notebooks to 1e-5.
+  - 'dopri5' calls OmegaCen's `_integrate_adaptive_batch_chunked_fourier_dopri5_vmap` at its
+    galaxy default: rtol 2e-5, N_max 1800, n_sub 4. ICs, T_total, dt_init, atol and the dt bounds
+    are shared.
+  - Feature tag `'integrator_fourier'`. Five existing lines are replaced (two decorators, two
+    signature tails, the call line); none is deleted.
+  - Uncommitted, because it imports OmegaCen's not-yet-committed `integrates.py` additions.
+- **logL at the field chain's best fit** (max logP, L_bar 3.23; field notebook; 7500 orbits; CPU,
+  serial; `compare_integrators.py`):
+
+  | | logL 1% | logL 3% | χ²_kin (h1/h2/h3/h4) | 2 m_eff | χ²_den 1% | 3-D χ² | s/eval |
+  |---|---|---|---|---|---|---|---|
+  | BS2(3), rtol 1e-4, 5000 steps | −69.054 | −20.178 | 1482 (525/322/338/298) | 482 | 7676 | 1813 | 50 |
+  | DOPRI5, rtol 2e-5, 1800 steps | −67.604 | −19.317 | 1375 (460/311/320/284) | 479 | 7583 | 1822 | 47 |
+
+  BS2(3) reproduces the earlier −69.05 exactly. DOPRI5 is +1.45 (+0.86 at 3%), mostly in h1; sum(w)
+  agrees to 0.1%. Data vs model with DOPRI5 (`plot_datavsmodel_aic.py --integrator dopri5`):
+  `figures/datavsmodel_aic_exp_field_bestfit_dopri5_delivered.png`. Its maps are indistinguishable
+  from the BS2(3) figure; every channel's χ² is slightly lower.
+- **FLOAT32 TRAP** (`diagnose_integrator_orbits.py`; 600 seeds × 4 realisations, the library's own
+  ICs at the best fit):
+
+  | setting | float32 valid | float32 median periods | float64 valid | float64 median periods |
+  |---|---|---|---|---|
+  | BS2(3), 1e-4, 5000 steps | 99.2% | 46 | 100% | 52 |
+  | DOPRI5, 2e-5, 1800 steps | 99.6% | 45 | 100% | 57 |
+  | DOPRI5, 1e-6, 5000 steps | 84.5% | 41 (p10 2.6) | 100% | 75 |
+  | DOPRI5, 1e-7, 5000 steps | 39.5% | 2.7 | 99.9% | 35 |
+
+  - rtol ≲ 1e-6 is at float32's resolution: the error estimate is roundoff, so steps stall and
+    the orbits are zeroed. A "tight reference" at rtol 1e-7 therefore scored logL −104.95.
+  - The notebooks and the GPU run float32, so do not go below rtol ~2e-5 there. OmegaCen's
+    cluster guidance (rtol 1e-6–1e-7) holds only in float64.
+
+### 2026-10-21 — a DOPRI5 notebook for Colab: `SchwarMAX_Nbody_AIC_expdisc_field_den3_dp5_mcmc_only.ipynb`
+
+- Built by `build_example_mcmc_only_nb.py --integrator dopri5`. The default build still reproduces
+  the BS2(3) cheap notebook byte for byte. The DOPRI5 notebook differs from it in three cells:
+  - cell 0: header;
+  - cell 2: also requires the features `'dopri5_dense'` and `'integrator_fourier'`, so a stale
+    package on Drive fails at import;
+  - cell 8: `INTEGRATOR = 'dopri5'` and `N_SUB_DENSE = 4`, passed to
+    build_model_acc_meff_fourier, and `RUN_TAG = 'aic_exp_field_den3_dp5'`. A different integrator is
+    a different likelihood, so it never resumes a BS2(3) chain.
+- It still starts from the 1% field run's minimiser ensemble (PREV_TAG `aic_exp_field`).
+- **Tests:**
+  - harness controls 1–6 pass twice with identical control-5 values (−57.681004 / −56.368). The
+    vmapped peak RSS is 4.3–5.1 GB, against 4.0–4.2 for BS2(3) (CPU; GPU not measured).
+  - `test_example_mcmc_only_nb.py --nb` passes.
+  - The gate has a 5th entry, the first pin of the DOPRI5 path, and passes on all five notebooks.
+- **Scripts:**
+  - The chain→notebook mapping (plot_corner_aic, compare_structure_aic_exp, plot_datavsmodel_aic)
+    falls back to `<...>_mcmc_only.ipynb` when no full notebook exists.
+  - `plot_datavsmodel_aic.py --integrator` now defaults to the notebook's own (cell-8
+    `INTEGRATOR`, else bs23) and records in the cache the integrator actually used.
+- NOT committed: the notebook needs model.py's integrator option, which imports OmegaCen's
+  uncommitted integrates.py additions.
+
+### 2026-10-21 — DOPRI5 now at 2 samples per step; how AGAMA samples orbits
+
+- **Speed:** n_sub 4 ran at 117 s/step on Colab, against 105 for BS2(3). Likely cause: it bins 44%
+  more samples per orbit.
+- **n_sub at the field best fit** (7500 orbits, CPU): logL(3%) −19.32 / −19.44 / −19.61 for n_sub
+  4 / 2 / 1, at 47 / 41 / 41 s per evaluation. n_sub 1 inflates m_eff (262 vs 240).
+- **Production is n_sub 2:** `SchwarMAX_Nbody_AIC_expdisc_field_den3_dp5_nsub2_mcmc_only.ipynb`,
+  RUN_TAG `aic_exp_field_den3_dp5_nsub2`, built by `build_example_mcmc_only_nb.py --integrator dopri5
+  --nsub 2`. The n_sub 4 notebook is removed (`--nsub 4` rebuilds it).
+- **Gate:** the DOPRI5 entry is re-pinned to −59.50556 / −57.69824 (two identical runs). All five
+  notebooks pass.
+- **AGAMA** (src/galaxymodel_target.h, `RuntimeFncTarget::processTimestep`): Schwarzschild targets take
+  10 equally spaced dense-output points per ODE step, each weighted dt/10. That is our scheme, with 10
+  points instead of 2. Uniform-in-time `samplingInterval` is used only for returned trajectories.
+- **Incident:** two back-to-back 7500-orbit CPU runs (~9 GB each) caused memory pressure. macOS
+  reaped tccd/sandboxd, and after they restarted every Terminal process was denied Dropbox access
+  until Terminal was restarted. Keep heavy runs on Colab.
+
+### 2026-10-21 — temperature = mean pairwise σ_ΔAIC of the best minimiser models (user decision)
+
+- **Measured first** (`daic_pair_compare.py`; field chain, BS2(3), 7500 orbits, 24 paired realisations):
+  - the two best posterior models: σ_ΔAIC 23.4 (ρ 0.938, |ΔAIC|/σ 0.36);
+  - the old random-direction crossing from the same anchor: 18.1;
+  - √(2N_kin) = 69.8; single-model σ_AIC 66.9 against a floor of 65.8.
+  - The gap is ~1.4σ given ±15% per estimate. A plausible cause is that the posterior pair also
+    differs in λ.
+  - **The old cell 15 silently fell back to 69.8** when a scan step returned NaN (here s = 4).
+- **New cells 14–15** (`build_example_mcmc_only_nb.py --daic pairwise`, now the default; cell text in
+  `SchwarMAX-Nbody/_daic_cells.py`):
+  - the N_TOP = 5 best distinct minimiser models, each evaluated on the same N_CAL = 24 realisations
+    (5 evaluations);
+  - all 10 pairs printed (separation, ΔlogL, ΔAIC, σ_ΔAIC, ρ);
+  - `ADOPT = 'pairwise'` → S2 = the mean pairwise σ_ΔAIC;
+  - a model with a non-finite AIC is left out, with a message.
+- **Cell 17** records each chain's S2 in `<chain>.S2.json` and refuses to resume at a different S2,
+  or one with no record.
+- Both cheap notebooks rebuilt. `test_example_mcmc_only_nb.py` covers the pairwise cell and the
+  guard; the gate passes on all five notebooks (pins unchanged: cells 15 and 17 are not in the
+  pinned likelihood).
+- **NOTE:** `orbit_batch` (blocked library integration) was tried and removed: no memory saving
+  (8.84 GB peak) and changed float32 rounding.
+
+- 2026-10-21 (SchwarMAX-OmegaCen): shared package, add-only:
+  - `integrates.*_chunked_dopri5_pm` (and vmaps) add GH sums of the two sky-plane velocity components in their
+    own bins; the line-of-sight outputs are returned first and are identical to `*_chunked_dopri5`;
+  - feature tag `'pm_gh'`.
+  - Nothing in this workstream calls them. Details: `docs/devlog_omegacen.md`.
+
+### 2026-10-22 — the den3 + DOPRI5 (n_sub 2) chain: `emcee_aic_exp_field_den3_dp5_nsub2.h5`
+
+- **Run:** 700 steps × 32 walkers; τ 33–74; burn-in 220; acceptance 0.20; **R-hat 1.12–1.21** (not
+  converged).
+- **Temperature:** no `.S2.json`, so recovered from the best sample. Criterion 2507.2 against chain
+  logL −73.00 gives **S2 ≈ 17.2**: the user's measured σ_ΔAIC from the old scan cell, not
+  √(2N_kin). Posteriors are ~2× narrower than at 69.8.
+- **Parameters** (pull against the truth):
+  - recovered well: M_10kpc (0.2), α (−0.2), Ω 25.1 ± 0.9 (truth 24.6), f_bar (−0.5), β 66.0° (+1.1)
+  - **L_bar 4.23 kpc** (−1.5; the 1% field chain gave 3.72, −1.8)
+  - R_d 9.5 kpc (+1.1), on the R_d–f_bar ridge through the truth
+  - log M/L −0.041 ± 0.033 (−1.2); logC_halo 1.18 (+2.0); h_z (+1.6); γ 48.7° (+1.5)
+  - log λ 1.77, against ~0.2 in the field chain
+- **Data vs model** (7500 orbits, CPU): χ²/bin logSig 1.56 (3%), h1 0.68, h2 0.45, h3 0.50,
+  h4 0.45; m_eff_kin 147 (240 before); 3-D χ² 4648 (1813 at the field best fit). Σ residual as before
+  (field corner); the central σ is slightly over-predicted.
+- **Structure vs N-body:**
+  - M★(<R) is 7–11% LOW at 2–10 kpc; the 1% field chain was within 1–5%. That is the M/L pull.
+  - The halo compensates: v_c,halo is +17–19% at 2–5 kpc. Total v_c is within 3% at 2–8 kpc,
+    −8% at 12 kpc.
+  - A₂/A₀ peaks at 0.41 at 2.6 kpc and halves by 4.2 kpc (N-body: 0.40 / 3.3 / 5.4).
+- **Open:** the stellar/DM split moved toward DM relative to the 1% chain. Three things changed at
+  once (density 3%, S2 69.8 → 17.2, DOPRI5), so the cause is not separated.
+
+### 2026-10-22 — the best model (user decision) and its demonstration notebook
+
+- **User decision:** the den3 + DOPRI5 (n_sub 2) + σ_ΔAIC configuration is THE model from now on.
+- **`SchwarMAX-Nbody/example_schwarmax_aic.ipynb`**, built by `build_demo_notebook.py`: the whole
+  pipeline end to end, with short user-facing markdown and comments. Cells:
+  - set-up (jax pin; `--timeout`/`--retries` on pip; Drive folder `MyDrive/SchwarMAX` first);
+  - model → data → likelihood → ground truth (with the likelihood there) → minimiser (or load its
+    ensemble);
+  - pairwise σ_ΔAIC → emcee (with the S2 resume guard) → corner and pulls.
+  - RUN_TAG `aic_exp_demo`, so it never touches the existing chains. The analysis scripts map that
+    tag to the notebook.
+- The code is the best model's, statement for statement. Same 19-cell layout.
+- **Tests:**
+  - harness controls 1–6 pass, and its likelihood matches the dp5_nsub2 pins to 2e-6, so it is a
+    6th gate entry with the same pins;
+  - `test_example_demo_nb.py`: the minimiser runs, saves and reloads its ensemble; the pairwise
+    cell adopts the mean over its pairs.
+- Not executed: it carries no outputs until it is run on Colab.
+
+### 2026-10-22 — the analysis companion: `SchwarMAX-Nbody/example_analysis_aic.ipynb`
+
+- The AIC-pipeline counterpart of example/example_analysis.ipynb, built by `build_analysis_notebook.py`,
+  with the same four sections, run on the best chain `emcee_aic_exp_field_den3_dp5_nsub2.h5`.
+  - It executes the demo notebook's cells 4/6/8/10, so the model cannot drift.
+  - **Committed EXECUTED** (nbconvert): every figure is embedded.
+- **The sections:**
+  1. corner, pulls and split R-hat;
+  2. 5×3 data vs model with N-body contours;
+  3. Σ, M★(<R), A₂/A₀, v_c (total/stars/halo), M_DM(<r) for 100 draws against the N-body and the
+     truth;
+  4. circularity P(λ_z | R) of the best-fit orbits against the N-body.
+- **Caches** (example/, reused only when the best-fit θ matches):
+  - `datavsmodel_bestfit_<RUN>.npz` (shared with plot_datavsmodel_aic.py);
+  - `orbital_structure_<RUN>.npz` (git-ignored).
+- **Section 4** (`N_ORBIT_TRAJ`, default all 7500) uses get_model_with_orbit_acc_fourier: BS2(3)
+  trajectories and its own NNLS at the best fit. 7500 orbits needs ~17 GB (2500 peaked at 6.2 GB),
+  so the committed run uses **2500**, made in a guarded process. The full 7500-orbit run would hit
+  the memory guard on this machine. The display jitter of example_analysis is used (0.1 kpc, 10%
+  v_c): mean |ΔP| 0.087 without it, **0.055** with it.
+- Sections 1–3 reproduce plot_corner_aic.py / compare_structure_aic_exp.py exactly.
+
+### 2026-10-22 — the analysis notebook restructured to example_analysis.ipynb's exact layout (user request)
+
+- `example_analysis_aic.ipynb` (built by `build_analysis_notebook.py`) now follows the original cell
+  for cell, with the same 30 cells and the same figures:
+  - corner, 5×3 data vs model;
+  - v_c band (5×3.5) and M_DM(<r) (5×3.5);
+  - circularity 3-panel.
+- One extra cell (user request): the bar strength A₂/A₀(R), posterior band against the N-body.
+- The previous 6-panel structure figure is gone.
+- **Departures, each commented in the cells:**
+  - the 12-parameter layout with masses derived from M/L;
+  - V and σ data from the `_GH` mock;
+  - orbit-step weights w·dt/T (the original used w·dt);
+  - λ_z signed by each system's net rotation;
+  - the original's cosmetic corner-plot jitter on L_bar and M/L is dropped.
+- **Section 4** uses the posterior MEDIAN, as the original does. Its cache is now
+  `example/orbit_samples_<RUN>.npz` (the accepted, subsampled steps; git-ignored). It was made with
+  2500 orbits in a guarded process (6.0 GB peak). The notebook re-integrates all 7500 when there is
+  no cache.
+- Executed with nbconvert: 0 errors, 6 figures, all inspected. Mean |ΔP| = 0.062.
+
+### 2026-10-22 — `orbit_traj.py`: the digital-twin path on the Dormand–Prince integrator (user request)
+
+- **Why.** Section 4 of the analysis notebook still ran the BS2(3) `get_model_with_orbit_acc_fourier`,
+  not the integrator the fit uses. Its withtraj integrator bins the whole trajectory after the scan
+  (no chunking), ~1.8 MB per orbit, so the committed run had to stop at 2500 orbits.
+- **New module `orbit_traj.py`** (add-only; integrates.py and model.py untouched apart from one
+  feature tag, `'twin_dopri5'`):
+  - `integrate_adaptive_barred_withtraj_fourier_dopri5` is integrates'
+    `integrate_adaptive_barred_chunked_fourier_dopri5` line for line, plus the trajectory.
+    - **The trajectory is upsampled inside the integrator** (user's design). Every accepted step
+      stores `n_traj` states at x = 1/n_traj … 1 from the step's own dense output; the last state
+      is y_new itself.
+    - Rejected steps get t = NaN. The binning is unchanged (n_sub samples per step, chunked).
+  - `get_model_with_orbit_acc_fourier_dopri5` is `get_model_with_orbit_acc_fourier` on that
+    integrator:
+    - one realisation per orbit (no jitter averaging);
+    - rtol 2e-5, N_max 1800, chunk 100;
+    - forwards `anisotropy_b`, which the BS2(3) twin never passed;
+    - returns `valid` as well.
+  - `sample_orbit_particles` is the NGC1512 twin sampler (make_bestfit_package.py) as a function:
+    - particles allocated multinomially in proportion to the weights;
+    - uniform times over each orbit's own span;
+    - a CubicSpline through the knots;
+    - degenerate and short trajectories dropped before the allocation;
+    - float32 de-duplication;
+    - one random 4-fold bar image per particle;
+    - particle mass sum(w)·mass_per_orbit/N.
+- **UNITS.** y_traj velocities are in **km/s**, converted once, as the BS2(3) o_traj already did.
+  - The old analysis section 4 treated them as kpc/Gyr.
+  - The NGC1512 driver multiplies them by 0.97779 a second time, so shipped twin velocities are
+    2.2% low. Reported, not changed.
+- **Validation** (`SchwarMAX-Nbody/test_orbit_traj.py`, best fit of the dp5_nsub2 chain):
+  1. **Maps vs `build_model_acc_fourier(integrator='dopri5', n_realizations=1)`:** weights and every
+     map are **bit-identical** (max |diff| = 0).
+  2. **Spline through the knots vs the dense output at left-out knots** (60 heaviest orbits):
+
+     | knots used | max position error | max velocity error |
+     |---|---|---|
+     | 4 per step | 4.4e-4 kpc | 0.065 km/s |
+     | step ends only | 1.3e-2 kpc | 2.8 km/s |
+
+     So the upsampling buys ~30× (orbit scales ~1–2 kpc, ~270 km/s).
+  3. **1e6 particles projected onto the Voronoi bins** (GH on the same v0, s and the model's
+     normalisation) vs the model maps:
+     - mean offsets h1 −0.0003, h2 +0.0010, h3 +0.0012, h4 −0.0007; logΣ −0.0005 dex;
+     - rms at the shot-noise level (~835 particles per bin);
+     - the particle χ²/bin vs data exceeds the model's by the shot-noise variance.
+     - A unit error (2.2% in v) would show as a systematic h2 offset; none is seen.
+- **Memory** (whole process, CPU, n_traj 4): 2500 orbits **3.9 GB** peak, against 6.0–6.2 GB for the
+  BS2(3) path. 600 orbits at n_traj 8: 2.9 GB. ~0.5 MB per extra orbit, so 7500 is ~6.5 GB.
+- **Analysis notebook section 4** now uses the new function at **all 7500 orbits** and 2e6 particles.
+  - Cache: `example/orbit_particles_<RUN>.npz` (git-ignored).
+  - The old `orbit_samples_*` cache was deleted.
+  - The display jitter of example_analysis is kept, on the particles.
+
+### 2026-10-23 — the demonstration notebook gains an Ω scan and a timing cell (user request)
+
+- **`example_schwarmax_aic.ipynb` now has 22 cells** (built by `build_demo_notebook.py`). Cells 0–10 are
+  unchanged, so the analysis scripts still address cells 4, 6, 8 and 10. Three new cells:
+  - **cells 11–12: a scan in the bar pattern speed.** This is the published example_schwarmax.ipynb's
+    cell 7 (a fixed-parameter scan at the truth) reduced to Ω, as asked:
+    - log Ω from 1.10 to 1.70 in steps of 0.05, i.e. 13 models, Ω 12–49 km/s/kpc (truth 1.40);
+    - every other parameter, λ included, held at θ_true;
+    - the temperature is the provisional √(2N_kin);
+    - evaluated serially with the single-θ function cell 10 has already compiled;
+    - prints logL per point and the peak (refined by a parabola through the top three points), plots
+      logL − max, and saves `example/omega_scan_<RUN_TAG>.npz` (git-ignored).
+  - **cell 14: timing**, at the head of the optimisation section, before the minimiser. `jax.vmap`
+    over N_TIME = 6 models (θ_true + 0.01 N(0,1)): one warm-up call (compilation, reported, not timed),
+    then N_REPEAT = 2 timed calls. It prints the batch time and the average time per model.
+- Text that named old cell numbers ("cell 15" for σ_ΔAIC, in cell 8's comment and the emcee resume
+  guard) now names the cell by what it does. The header's step list includes the two new steps.
+- **Tests now find cells by content, not by number:**
+  - `test_example_aic_expdisc_nb.py`: the emcee cell is the one that sets `EMCEE_STEPS`, and the corner
+    cell is the one after it, so 19- and 22-cell notebooks both work;
+  - `test_example_demo_nb.py`: two new controls:
+    - the scan cell on a 2-point grid: the point at the true Ω equals logL(θ_true) exactly;
+    - the timing cell with 2 models.
+- **Run here at 300 orbits** (5.7 GB free on the machine, under a 4.5 GB guard):
+  - `test_example_demo_nb.py`: all 5 controls pass, peak 3.1 GB;
+  - the harness on the demo and on the 19-cell dp5_nsub2 cheap notebook: all 6 controls pass on each,
+    and control 5's vmapped logL is identical in the two (−108.75622, −109.95203).
+- The 600-orbit gate was not re-run: cells 4–10 differ only by one comment line.

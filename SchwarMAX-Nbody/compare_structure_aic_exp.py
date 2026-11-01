@@ -99,6 +99,10 @@ def exp_notebook_for(name):
     m = re.search(r'aic_exp(\w*)$', base)
     assert m, 'not an exponential-disc chain: %s' % name
     nbf = os.path.join(HERE, 'SchwarMAX_Nbody_AIC_expdisc%s.ipynb' % m.group(1))
+    if not os.path.isfile(nbf):    # a run with only a cheap (dAIC + MCMC) notebook: the same likelihood
+        nbf = nbf.replace('.ipynb', '_mcmc_only.ipynb')
+    if m.group(1) == '_demo':      # the demonstration notebook
+        nbf = os.path.join(HERE, 'example_schwarmax_aic.ipynb')
     assert os.path.isfile(nbf), 'no notebook %s for chain %s' % (os.path.basename(nbf), name)
     return nbf
 

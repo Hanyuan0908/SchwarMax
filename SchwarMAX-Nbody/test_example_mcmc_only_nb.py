@@ -113,14 +113,26 @@ print('   PASS')
 # ---------------------------------------------------------------- 2. the dAIC calibration
 s15 = cell(15)
 s15, n1 = re.subn(r'^N_CAL\s*=\s*\d+', 'N_CAL  = %d' % A.ncal, s15, flags=re.M)
-s15, n2 = re.subn(r'^SCALES = \([^)]*\)', 'SCALES = (0.5, 2.0)', s15, flags=re.M)
+PAIRWISE = 'N_TOP' in s15
+if PAIRWISE:       # the mean pairwise sigma_dAIC of the best minimiser models (2026-10-21)
+    s15, n2 = re.subn(r'^N_TOP\s*=\s*\d+', 'N_TOP  = 3', s15, flags=re.M)
+else:              # the older random-direction scan
+    s15, n2 = re.subn(r'^SCALES = \([^)]*\)', 'SCALES = (0.5, 2.0)', s15, flags=re.M)
 assert n1 == n2 == 1
 t0 = time.time()
 exec(compile(s15, '<cell 15>', 'exec'), G)
-assert np.array_equal(G['thA'], pos[k]), 'cell 15 did not start from the loaded best'
-assert float(G['S2_ADOPTED']) == float(G['S2']) and np.isclose(float(G['SIGMA_AMPLIFY']), np.sqrt(float(G['S2'])))
-print('\n2. cell 15 on the loaded best + spread: %d realisations x 3 models in %.0f s (peak RSS %.2f GB); '
-      'S2_ADOPTED %.2f' % (A.ncal, time.time() - t0, _rss_gb(), float(G['S2_ADOPTED'])))
+if PAIRWISE:
+    assert G['DAIC_TOP'][0] == k, 'cell 15 did not take the loaded best as its first model'
+    assert len(G['DAIC_PAIRS']) == 3 and np.isclose(float(G['S2_ADOPTED']), np.mean(G['DAIC_PAIRS'][:, 5]))
+    assert np.isclose(float(G['SIGMA_AMPLIFY']), np.sqrt(float(G['S2_ADOPTED'])))
+    print('\n2. cell 15: 3 best minimiser models x %d realisations in %.0f s (peak RSS %.2f GB); 3 pairs, '
+          'sigma_dAIC %s -> S2_ADOPTED = their mean %.2f'
+          % (A.ncal, time.time() - t0, _rss_gb(), np.round(G['DAIC_PAIRS'][:, 5], 2).tolist(), float(G['S2_ADOPTED'])))
+else:
+    assert np.array_equal(G['thA'], pos[k]), 'cell 15 did not start from the loaded best'
+    assert float(G['S2_ADOPTED']) == float(G['S2']) and np.isclose(float(G['SIGMA_AMPLIFY']), np.sqrt(float(G['S2'])))
+    print('\n2. cell 15 on the loaded best + spread: %d realisations x 3 models in %.0f s (peak RSS %.2f GB); '
+          'S2_ADOPTED %.2f' % (A.ncal, time.time() - t0, _rss_gb(), float(G['S2_ADOPTED'])))
 print('   PASS')
 
 # ---------------------------------------------------------------- 3. emcee from the loaded best
@@ -138,6 +150,18 @@ assert os.path.isfile(os.path.join(ex, 'emcee_results_%s.pkl' % TAG))
 assert not os.path.exists(os.path.join(ex, 'emcee_%s.h5' % PREV)), 'the chain was written under PREV_TAG'
 print('\n3. cell 17: the start ball of %d walkers is centred on the loaded best; chain written as emcee_%s.h5'
       % (c.shape[1], TAG))
+_s2f = os.path.join(ex, 'emcee_%s.h5.S2.json' % TAG)
+if os.path.isfile(_s2f) or 'S2.json' in s17:
+    assert np.isclose(json.load(open(_s2f))['S2'], float(G['S2_ADOPTED'])), 'the chain did not record its S2'
+    _keep = G['S2_ADOPTED']
+    G['S2_ADOPTED'] = float(_keep) * 1.5          # a different temperature: resuming must be refused
+    try:
+        exec(compile(s17, '<cell 17, resume at another S2>', 'exec'), G)
+        raise SystemExit('FAIL: cell 17 resumed a chain at a different S2')
+    except AssertionError as e:
+        assert 'different temperature' in str(e), e
+    G['S2_ADOPTED'] = _keep
+    print('   the chain recorded S2 = %.2f, and a resume at S2 x 1.5 is refused' % float(_keep))
 print('   PASS')
 shutil.rmtree(A.scratch)
 print('\nALL CONTROLS PASS.  peak RSS %.2f GB' % _rss_gb())

@@ -29,9 +29,17 @@ SchwarMAX_Nbody_AIC_expdisc.ipynb         double-exponential disc (CylSpline), e
 SchwarMAX_Nbody_AIC_expdisc_field.ipynb   as above, with the mass tied to the IFU-field light        -> *_aic_exp_field.*
 SchwarMAX_Nbody_AIC_expdisc_field_den3.ipynb   the field notebook, surface density at 3% in logL (1% in the NNLS) -> *_aic_exp_field_den3.*
 SchwarMAX_Nbody_AIC_expdisc_field_den3_mcmc_only.ipynb   den3 without scans or minimiser: loads PREV_TAG's minimiser ensemble -> *_aic_exp_field_den3.*
+example_schwarmax_aic.ipynb               THE DEMONSTRATION NOTEBOOK: the best model, end to end    -> *_aic_exp_demo.*
+example_analysis_aic.ipynb                its ANALYSIS companion (executed): corner, data vs model, structure, circularity
+build_analysis_notebook.py                builds it (then: jupyter nbconvert --execute --inplace)
+build_demo_notebook.py                    builds it;  test_example_demo_nb.py tests its Omega-scan, timing, minimiser and sigma_dAIC cells
+SchwarMAX_Nbody_AIC_expdisc_field_den3_dp5_nsub2_mcmc_only.ipynb   the same with Dormand-Prince 5(4), 2 samples per step -> *_aic_exp_field_den3_dp5_nsub2.*
 build_example_aic_expdisc_nb.py           builds the expdisc notebook FROM the Miyamoto-Nagai one
 build_example_aic_expdisc_field_nb.py     builds the field notebook FROM the expdisc one (--den-logl 0.03: the den3 variant)
-build_example_mcmc_only_nb.py             builds the cheap dAIC + MCMC copy of a notebook (--base, --prev-tag)
+build_example_mcmc_only_nb.py             builds the cheap dAIC + MCMC copy of a notebook (--base, --prev-tag, --integrator)
+compare_integrators.py                    logL by channel at one point, BS2(3) vs Dormand-Prince (one process each)
+diagnose_integrator_orbits.py             per-orbit validity / periods covered per integrator setting, float32 or --x64
+test_orbit_traj.py                        ../orbit_traj.py (the DOPRI5 twin path): maps vs the fit's integrator, spline error, particle maps
 test_example_aic_expdisc_nb.py            runs a notebook's cells locally (600 orbits) + an emcee/RESUME check
 test_example_mcmc_only_nb.py              the cheap notebook's loader (cell 13), dAIC (15) and chain start (17)
 test_regression_projected.py              the REGRESSION GATE: pinned likelihood values, every exp notebook

@@ -76,6 +76,7 @@ The package modules live at the repository root. Put the repo root on your
 | `dehnen_bar.py` | Dehnen & Aly (2023) T3/T4/V4 bar + bulge potential/density pairs |
 | `jeans.py` | Jeans-equation initial-condition sampler |
 | `integrates.py` | Adaptive leapfrog orbit integrator (vmapped, chunked) |
+| `orbit_traj.py` | The digital-twin path on the Dormand–Prince integrator: `get_model_with_orbit_acc_fourier_dopri5` (the fit's integrator, also storing `n_traj` states per step; velocities in km/s) and `sample_orbit_particles` (multinomial in the weights, uniform time, cubic spline, 4-fold bar images) |
 | `nnls.py` | ADMM non-negative least-squares solver (single + bootstrap) |
 | `ghmoments.py` | Gauss–Hermite basis and `h → (V, σ)` conversion |
 | `CylindricalSpline.py`, `CubicSpline.py` | Cylindrical-spline potential expansion for non-analytic densities |
@@ -192,6 +193,8 @@ fraction of the model's own stellar mass that projects into the chosen region. 1
 | [`SchwarMAX_Nbody_AIC_expdisc_field.ipynb`](SchwarMAX-Nbody/SchwarMAX_Nbody_AIC_expdisc_field.ipynb) | double exponential, CylSpline potential | emcee | the IFU field (summed from the data) | `*_aic_exp_field.*` |
 | [`SchwarMAX_Nbody_AIC_expdisc_field_den3.ipynb`](SchwarMAX-Nbody/SchwarMAX_Nbody_AIC_expdisc_field_den3.ipynb) | as above | emcee | the IFU field; surface density scored at **3% in logL** (still 1% in the NNLS) | `*_aic_exp_field_den3.*` |
 | [`SchwarMAX_Nbody_AIC_expdisc_field_den3_mcmc_only.ipynb`](SchwarMAX-Nbody/SchwarMAX_Nbody_AIC_expdisc_field_den3_mcmc_only.ipynb) | as above | emcee | **the cheap copy of den3**: no scans, no minimiser. It loads an earlier run's minimiser ensemble (`PREV_TAG`, default `aic_exp_field`) and runs only the ΔAIC calibration and the chain | `*_aic_exp_field_den3.*` (the same likelihood) |
+| [`example_schwarmax_aic.ipynb`](SchwarMAX-Nbody/example_schwarmax_aic.ipynb) | **THE DEMONSTRATION NOTEBOOK** (the best model) | emcee | the IFU field; density 1% in the fit and 3% in logL; Dormand–Prince integrator, 2 samples per step; S² = the mean pairwise σ_ΔAIC of the 5 best minimiser models | `*_aic_exp_demo.*` |
+| [`SchwarMAX_Nbody_AIC_expdisc_field_den3_dp5_nsub2_mcmc_only.ipynb`](SchwarMAX-Nbody/SchwarMAX_Nbody_AIC_expdisc_field_den3_dp5_nsub2_mcmc_only.ipynb) | as above | emcee | the cheap den3 run with the **Dormand–Prince 5(4) integrator** (`integrator='dopri5'`: rtol 2e-5, 1800 steps, 2 dense samples per step). Needs the current `model.py` and `integrates.py` | `*_aic_exp_field_den3_dp5_nsub2.*` |
 
 **Running them.**
 - **On Colab:** upload the repository folder to `My Drive` as `SchwarMAX`, open a notebook on a GPU
@@ -223,13 +226,15 @@ Pass `--help` for the options.
 
 | task | script |
 |---|---|
+| **The analysis notebook of the best model**: corner, data vs model, mass distribution and rotation curve vs the N-body, orbital circularity vs the N-body (executed, with every figure) | [`SchwarMAX-Nbody/example_analysis_aic.ipynb`](SchwarMAX-Nbody/example_analysis_aic.ipynb), built by [`build_analysis_notebook.py`](SchwarMAX-Nbody/build_analysis_notebook.py) |
 | **Data vs model**: Σ, V, σ, h₃, h₄ maps, as model / data / residual, with χ² per channel. `--point bestfit` (the max-logP sample) or `--point truth`. Reads BlackJAX pickles or emcee `.h5` | [`SchwarMAX-Nbody/plot_datavsmodel_aic.py`](SchwarMAX-Nbody/plot_datavsmodel_aic.py) |
 | Corner plot against the truth, with pulls and split R-hat | [`SchwarMAX-Nbody/plot_corner_aic.py`](SchwarMAX-Nbody/plot_corner_aic.py) |
 | Recovered structure vs the N-body: Σ(R), M★(<R), A₂/A₀, v_c, M_DM(<r) | [`SchwarMAX-Nbody/compare_structure_aic.py`](SchwarMAX-Nbody/compare_structure_aic.py) (MN disc), [`SchwarMAX-Nbody/compare_structure_aic_exp.py`](SchwarMAX-Nbody/compare_structure_aic_exp.py) (exponential disc) |
 | The likelihood split by channel at the truth, the median and shape swaps (`--nb` picks the notebook; `--param-only` projects the parametric model without orbits) | [`SchwarMAX-Nbody/diagnose_expdisc_bias.py`](SchwarMAX-Nbody/diagnose_expdisc_bias.py) |
 | Smoke-test a notebook locally (600 orbits, CPU, ~4 GB) before spending GPU time | [`SchwarMAX-Nbody/test_example_aic_expdisc_nb.py`](SchwarMAX-Nbody/test_example_aic_expdisc_nb.py); for the `_mcmc_only` notebook's loader, ΔAIC and chain start also [`SchwarMAX-Nbody/test_example_mcmc_only_nb.py`](SchwarMAX-Nbody/test_example_mcmc_only_nb.py) |
 | **Regression gate**: run before any commit that touches the package ([rules](docs/DEVELOPMENT.md)) | [`SchwarMAX-Nbody/test_regression_projected.py`](SchwarMAX-Nbody/test_regression_projected.py) |
-| Rebuild the exponential-disc notebooks from the Miyamoto–Nagai one | [`SchwarMAX-Nbody/build_example_aic_expdisc_nb.py`](SchwarMAX-Nbody/build_example_aic_expdisc_nb.py), [`SchwarMAX-Nbody/build_example_aic_expdisc_field_nb.py`](SchwarMAX-Nbody/build_example_aic_expdisc_field_nb.py); the cheap ΔAIC + MCMC copy: [`SchwarMAX-Nbody/build_example_mcmc_only_nb.py`](SchwarMAX-Nbody/build_example_mcmc_only_nb.py) |
+| Rebuild the exponential-disc notebooks from the Miyamoto–Nagai one | [`SchwarMAX-Nbody/build_example_aic_expdisc_nb.py`](SchwarMAX-Nbody/build_example_aic_expdisc_nb.py), [`SchwarMAX-Nbody/build_example_aic_expdisc_field_nb.py`](SchwarMAX-Nbody/build_example_aic_expdisc_field_nb.py); the cheap ΔAIC + MCMC copy: [`SchwarMAX-Nbody/build_example_mcmc_only_nb.py`](SchwarMAX-Nbody/build_example_mcmc_only_nb.py) (`--integrator dopri5` for the DOPRI5 one) |
+| Compare the two orbit integrators at one point (logL by channel), and per-orbit validity / periods covered in float32 vs float64 | [`SchwarMAX-Nbody/compare_integrators.py`](SchwarMAX-Nbody/compare_integrators.py), [`SchwarMAX-Nbody/diagnose_integrator_orbits.py`](SchwarMAX-Nbody/diagnose_integrator_orbits.py) |
 | Rebuild `L_BOX` (the light in the 20 kpc box) from the N-body | [`SchwarMAX-Nbody/make_mock_box_light.py`](SchwarMAX-Nbody/make_mock_box_light.py) |
 | Rebuild the `_GH` mock (V = v₀, σ = s, the pipeline's GH basis) | [`SchwarMAX-Nbody/make_mock_gh_basis.py`](SchwarMAX-Nbody/make_mock_gh_basis.py) |
 | Rebuild the exponential-disc ground truth (a direct fit of the family to the N-body) | [`SchwarMAX-Nbody/fit_family_to_nbody.py`](SchwarMAX-Nbody/fit_family_to_nbody.py) |

@@ -78,6 +78,11 @@ P.add_argument('--recompute', action='store_true', help='rerun the model even if
 P.add_argument('--outdir', default=os.path.join(HERE, 'figures'))
 P.add_argument('--tag', default=None, help='default <run>_bestfit')
 P.add_argument('--cap', type=float, default=8.0, help='abort if RSS exceeds this many GB')
+P.add_argument('--integrator', default=None, choices=('bs23', 'dopri5'),
+               help="the orbit integrator; default the notebook's own (its cell-8 INTEGRATOR, else "
+                    "bs23).  Overriding it injects integrator= into cell 8 (model.py): dopri5 = "
+                    "Dormand-Prince 5(4) with dense output at its galaxy default (rtol 2e-5, 1800 "
+                    "steps).  An explicit value names the cache and the figure.")
 A = P.parse_args()
 
 # ---------------------------------------------------------------- memory watchdog
@@ -113,6 +118,10 @@ def NOTEBOOK_FOR_RUN():
     notebook is a different likelihood: 25 logL off at the best fit (found 2026-10-21)."""
     if EXP:      # emcee_aic_exp<suffix> -> SchwarMAX_Nbody_AIC_expdisc<suffix>.ipynb (box, field, field_den3, ...)
         nbf = os.path.join(HERE, 'SchwarMAX_Nbody_AIC_expdisc%s.ipynb' % RUN[len('aic_exp'):])
+        if not os.path.isfile(nbf):    # only a cheap (dAIC + MCMC) notebook: the same likelihood
+            nbf = nbf.replace('.ipynb', '_mcmc_only.ipynb')
+        if RUN == 'aic_exp_demo':      # the demonstration notebook
+            nbf = os.path.join(HERE, 'example_schwarmax_aic.ipynb')
         assert os.path.isfile(nbf), 'no notebook %s for run %s' % (os.path.basename(nbf), RUN)
         return nbf
     return NB_BY_NDIM[load_chain()[0].shape[-1]]
@@ -151,8 +160,15 @@ _REQ = [_re.match(r'^(\w+)\s*(>=|<=)\s*([-+0-9.eE]+)$', r) for r in A.require]
 assert all(_REQ), 'bad --require (use NAME>=VALUE or NAME<=VALUE): %s' % A.require
 _REQ = [(m.group(1), m.group(2), float(m.group(3))) for m in _REQ]
 _REQTAG = ''.join('_%s%s%g' % (n, 'ge' if op == '>=' else 'le', v) for n, op, v in _REQ)
-A.cache = A.cache or os.path.join(ROOT, 'example', 'datavsmodel_%s%s_%s.npz' % (A.point, _REQTAG, RUN))
-A.tag = A.tag or '%s_%s%s' % (RUN, A.point, _REQTAG)
+_INTTAG = '' if A.integrator is None else '_' + A.integrator
+
+
+def nb_integrator(nb_file):
+    """The integrator a notebook's cell 8 uses: its INTEGRATOR constant, else the bs23 default."""
+    m = _re.search(r"^INTEGRATOR\s*=\s*'(\w+)'", ''.join(json.load(open(nb_file))['cells'][8]['source']), _re.M)
+    return m.group(1) if m else 'bs23'
+A.cache = A.cache or os.path.join(ROOT, 'example', 'datavsmodel_%s%s_%s%s.npz' % (A.point, _REQTAG, RUN, _INTTAG))
+A.tag = A.tag or '%s_%s%s%s' % (RUN, A.point, _REQTAG, _INTTAG)
 
 
 def load_chain():
@@ -227,6 +243,18 @@ path = %r + "/"
             assert os.path.isfile(os.path.join(ROOT, 'example', A.mock)), A.mock
             src = src.replace(orig, "filename = '/example/%s'" % A.mock)
             print('   cell 6 loads example/%s' % A.mock)
+        if i == 8:
+            _own = nb_integrator(nb_file)
+            INTEGRATOR_USED = A.integrator or _own
+            if INTEGRATOR_USED != _own and _own != 'bs23':        # the notebook names its integrator
+                src, _n = _re.subn(r"^INTEGRATOR(\s*)=\s*'\w+'", r"INTEGRATOR\1= %r" % INTEGRATOR_USED, src, flags=_re.M)
+                assert _n == 1
+            elif INTEGRATOR_USED != _own:                          # a bs23 notebook: inject the keyword
+                _call = 'err_den_meff=ERR_DEN_MEFF, n_boot_meff=n_boot)'
+                assert src.count(_call) == 1, 'cell 8 no longer ends its build_model call with %r' % _call
+                src = src.replace(_call, _call[:-1] + ', integrator=%r)' % INTEGRATOR_USED)
+            print('   cell 8 integrates with %s%s' % (INTEGRATOR_USED, '' if INTEGRATOR_USED == _own
+                                                     else ' (the notebook uses %s)' % _own))
         t0 = time.time()
         exec(compile(src, '<notebook cell %d>' % i, 'exec'), G)
         print('   notebook cell %d OK (%.1f s)' % (i, time.time() - t0))
@@ -296,6 +324,7 @@ path = %r + "/"
              theta=theta, lp_chain=lp_chain, logL=logL, logprior=logprior,
              chi2_den=chi2_den, chi2_kin=chi2_kin, m_eff_kin=m_eff_kin, S2=G['S2'],
              chi2_h=np.asarray(chi2_h), chi2_3d=chi2_3d, require=np.asarray(A.require, dtype=str),
+             integrator=INTEGRATOR_USED,
              notebook=os.path.basename(nb_file),
              n_orbit=G['N_ORBIT'], n_boot=nboot, discard=A.discard, n_steps=n_steps,
              chain_label=chain_label, flipped=bool(G['FLIP_HANDEDNESS']), mock=A.mock,
@@ -597,7 +626,8 @@ def stage_plot():
                     'BEST FIT (max logP after %d steps%s)' % (int(C['discard']),
                         ', within ' + ' & '.join(str(r) for r in C['require'])
                         if 'require' in C.files and len(C['require']) else ''),
-                    _shape,
+                    _shape + ('[%s] ' % str(C['integrator']).upper()
+                              if 'integrator' in C.files and str(C['integrator']) != 'bs23' else ''),
                     r'logL %.2f  ($\chi^2_{\rm den}$ %.0f, $\chi^2_{\rm kin}$ %.0f, 2$m_{\rm eff}$ %.0f)'
                     % (float(C['logL']), float(C['chi2_den']), float(C['chi2_kin']),
                        2 * float(C['m_eff_kin']))), fontsize=12, y=0.995)
@@ -620,10 +650,12 @@ def cache_is_stale():
     point = str(C['point']) if 'point' in C.files else 'bestfit'
     req = [str(r) for r in C['require']] if 'require' in C.files else []
     nbk = str(C['notebook']) if 'notebook' in C.files else None
+    integ = str(C['integrator']) if 'integrator' in C.files else 'bs23'
+    want_int = A.integrator or nb_integrator(A.notebook or NOTEBOOK_FOR_RUN())
     want = os.path.basename(A.notebook or NOTEBOOK_FOR_RUN())
     stale = (str(C['chain_label']) != label or int(C['n_steps']) != S.shape[0]
              or int(C['discard']) != A.discard or mock != A.mock or point != A.point
-             or req != list(A.require) or nbk != want)
+             or req != list(A.require) or nbk != want or integ != want_int)
     if stale:
         print('cache was built from %s (%d steps, discard %d, %s); now %s (%d steps, '
               'discard %d, %s) -> recomputing'
