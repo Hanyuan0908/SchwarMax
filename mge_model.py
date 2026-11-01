@@ -176,3 +176,104 @@ def make_mge_funcs(sigma_x, p, q, mass,
         return get_acc(x, y, z, dphi) + halo_acceleration(x, y, z, params_halo)
 
     return density_func, potential_func, acceleration_func
+
+
+# ---------------------------------------------------------------------------------
+# Star-cluster scale (SchwarMAX-OmegaCen, 2026-10-22). Add-only counterparts of the functions above.
+#
+# Two galaxy-scale assumptions of the originals break for a cluster whose Gaussians span ~0.05-50 pc and
+# whose potential is needed from ~0.001 pc (around a central black hole) to ~100 pc:
+#   * mge_potential integrates u in [0, 1] with 64 fixed Gauss-Legendre nodes. For r >> sigma the integrand
+#     exp(-u^2 r^2 / 2 sigma^2) is a spike at u = 0 that the nodes miss: the potential of one Gaussian is
+#     2% low at r = 1000 sigma and wrong by 98% at r = 1e4 sigma. mge_potential_cluster puts the nodes on
+#     [0, u_c], u_c = min(1, k_cut sigma / r) per point and Gaussian; the integrand is bounded by
+#     exp(-u^2 r^2 / 2 sigma^2) / q, so the neglected tail is < exp(-k_cut^2 / 2) of the peak (k_cut = 8:
+#     e^-32). Same cost.
+#   * get_phi_m_exact floors the innermost R and z nodes at 1e-3 (1 pc in kpc units), and its R nodes start at
+#     Rmin with no node at R = 0, so points nearer the axis than Rmin are off the spline (potential and force
+#     wrong by 100%, at any r). get_phi_m_exact_cluster takes Rmin, Zmin as given and adds R = 0.
+# The intended use is axisymmetric (Mmax = 0, Nphi = 1): a cluster MGE deprojected with deproject_mge(...,
+# R0=0) has p = 0.999 for every Gaussian.
+# ---------------------------------------------------------------------------------
+@jax.jit
+def mge_potential_cluster(x, y, z, M, S, P, Q, k_cut=8.0):
+    """Potential of aligned 3-D Gaussians (as mge_potential), accurate at any r / sigma."""
+    x = jnp.asarray(x); sh = x.shape
+    xf = x.ravel(); yf = jnp.asarray(y).ravel(); zf = jnp.asarray(z).ravel()      # (N,)
+    r = jnp.sqrt(xf**2 + yf**2 + zf**2)
+    uc = jnp.minimum(1.0, k_cut * S[None, :] / jnp.maximum(r[:, None], 1e-30))   # (N, ng)
+    u = uc[:, None, :] * U[None, :, None]                                        # (N, nu, ng)
+    eb2 = 1 - P**2; ec2 = 1 - Q**2
+    denb = 1 - eb2[None, None, :] * u**2; denc = 1 - ec2[None, None, :] * u**2
+    arg = (u**2) / (2 * S[None, None, :]**2) * (xf[:, None, None]**2 + yf[:, None, None]**2 / denb
+                                                + zf[:, None, None]**2 / denc)
+    integ = jnp.exp(-arg) / jnp.sqrt(denb * denc)
+    quad = uc * jnp.sum(W[None, :, None] * integ, axis=1)                       # (N, ng)
+    pot = -jnp.sqrt(2 / jnp.pi) * Gc * jnp.sum((M / S)[None, :] * quad, axis=1)
+    return pot.reshape(sh)
+
+
+def get_phi_m_exact_cluster(M, S, P, Q, NR, NZ, Rmin, Rmax, Zmin, Zmax, Mmax=0, Nphi=1):
+    """get_phi_m_exact for star clusters: no floor on Rmin, Zmin, nodes at R = 0 and z = 0 (NR - 1 log-spaced
+    R nodes from Rmin), and mge_potential_cluster at the nodes.
+
+    Same output dict, so CylindricalSpline.evaluate_phi / get_acc are reused unchanged. Axisymmetric by
+    default (Mmax = 0, Nphi = 1). Choose Rmax, Zmax beyond every orbit's apocentre: the spline does not
+    extrapolate.
+    """
+    from CylindricalSpline import _Rz_rescale_forward, jax_precompute_splines
+    Marr = jnp.arange(0, Mmax + 1)
+    # a node at R = 0 as well as z = 0: the original grid starts at Rmin, so points closer to the axis than
+    # Rmin fall outside the spline (the potential comes back as the fill value)
+    R = jnp.concatenate([jnp.array([0.0]), jnp.geomspace(Rmin, Rmax, NR - 1)])
+    Zpos = jnp.geomspace(Zmin, Zmax, NZ)
+    Z_nonneg = jnp.concatenate([jnp.array([0.0]), Zpos])
+    R0 = R[NR // 2]
+    phi = jnp.linspace(0.0, 2 * jnp.pi, Nphi, endpoint=False)
+    _R, _z = _Rz_rescale_forward(R, Z_nonneg, R0)
+    Rg, Zg = jnp.meshgrid(R, Z_nonneg, indexing="ij")
+    PH = phi[:, None, None]
+    Xg = Rg[None] * jnp.cos(PH); Yg = Rg[None] * jnp.sin(PH); Zt = jnp.broadcast_to(Zg[None], Xg.shape)
+    Phi_grid = mge_potential_cluster(Xg, Yg, Zt, M, S, P, Q)                      # (Nphi, NR, NZ+1)
+    exp_mphi = jnp.exp(-1j * Marr[:, None] * phi[None, :])
+    phi_m = jnp.einsum('kij,mk->mij', Phi_grid.astype(exp_mphi.dtype), exp_mphi) / Nphi
+    pr = phi_m.real; pi = phi_m.imag
+    _spl = jax.vmap(lambda g: jax_precompute_splines((_R, _z), g))
+    Mxr, Myr = _spl(pr); Mxi, Myi = _spl(pi)
+    return {'Rgrid': _R, 'Zgrid': _z, 'R0': jnp.array([R0]), 'm': Marr,
+            'Phi_m_real': pr, 'Phi_m_img': pi, 'Mx_real': Mxr, 'My_real': Myr, 'Mx_img': Mxi, 'My_img': Myi}
+
+
+def make_mge_funcs_cluster(sigma_x, p, q, mass,
+                           extra_potential=None, extra_acceleration=None,
+                           NR=80, NZ=60, Rmin=1e-6, Rmax=0.3, Zmin=1e-6, Zmax=0.3):
+    """make_mge_funcs for a star cluster: axisymmetric (m = 0) spline of the exact MGE potential from
+    get_phi_m_exact_cluster, plus optional analytic components (e.g. Plummer remnants and a central black
+    hole), extra_potential(x, y, z, params_halo) and extra_acceleration(x, y, z, params_halo) -> (3,).
+
+    sigma_x, p, q, mass: the intrinsic Gaussians (kpc, axis ratios, Msun = luminosity x M/L), e.g. from
+    deproject_mge(L2d, sig2d, q2d, incl, 0, 0, R0=0, ML). Default grid: 1e-6 to 0.3 kpc (0.001-300 pc).
+    Returns density_func, potential_func, acceleration_func with the signatures of make_mge_funcs.
+    """
+    from CylindricalSpline import evaluate_phi, get_acc
+    sigma_x = jnp.asarray(sigma_x); p = jnp.asarray(p); q = jnp.asarray(q); mass = jnp.asarray(mass)
+    dphi = get_phi_m_exact_cluster(mass, sigma_x, p, q, NR, NZ, Rmin, Rmax, Zmin, Zmax, 0, 1)
+    rho0 = mass / ((2 * jnp.pi) ** 1.5 * sigma_x * (p * sigma_x) * (q * sigma_x))
+    no_extra = extra_potential is None
+
+    @jax.jit
+    def density_func(x, y, z, params_baryon):
+        r2 = (x**2 + y**2 / p**2 + z**2 / q**2) / sigma_x**2
+        return jnp.sum(rho0 * jnp.exp(-0.5 * r2))
+
+    @jax.jit
+    def potential_func(x, y, z, params_baryon, params_halo):
+        phi = evaluate_phi(x, y, z, dphi)
+        return phi if no_extra else phi + extra_potential(x, y, z, params_halo)
+
+    @jax.jit
+    def acceleration_func(x, y, z, params_baryon, params_halo):
+        a = get_acc(x, y, z, dphi)
+        return a if no_extra else a + jnp.asarray(extra_acceleration(x, y, z, params_halo))
+
+    return density_func, potential_func, acceleration_func

@@ -172,3 +172,72 @@ def solve_nnls_admm_bootstrap(
 
     weights_all = jax.lax.stop_gradient(jax.vmap(admm_scan)(c_all))  # (N_boot, n_orb)
     return weights_all
+
+
+# ==============================================================================================
+#  COLUMN-SCALED BOOTSTRAP ADMM (SchwarMAX-OmegaCen, 2026-10-22).  ADDED -- the two solvers above
+#  are unchanged.  Same system, same objective, same outputs as solve_nnls_admm_bootstrap; the ADMM
+#  runs on w' = w / D with D_j = 1/||U_j|| (unit-norm columns), and the ridge term keeps its meaning
+#  on w (reg * D_j^2 on the diagonal).  Positive scaling preserves w >= 0, so the optimum is the
+#  same; only the conditioning changes.
+#  WHY: in a star-cluster library the orbit columns span orders of magnitude in norm (an orbit at
+#  0.01 pc around the black hole touches one inner 3-D ring; an orbit at 30 pc touches hundreds of
+#  sky bins), and ADMM with the single step rho = trace(Q)/n then crawls.  MEASURED on the
+#  omega Cen mock (5000 orbits, SchwarMAX-OmegaCen/flat_mock/solver_check.py): see the dev log.
+# ==============================================================================================
+@partial(jax.jit, static_argnames=("maxiter",))
+def solve_nnls_admm_bootstrap_scaled(
+    A_Rzphi, A_xy, A_h1, A_h2, A_h3, A_h4,
+    y_Rzphi, y_xy, gamma_kin,
+    y_xy_boot, y_h1_boot, y_h2_boot, y_h3_boot, y_h4_boot,
+    sig_Rzphi, sig_xy, sig_A1, sig_A2, sig_A3, sig_A4,
+    lambda_reg=1, maxiter=200,
+    w_rzphi = jnp.sqrt(1.0), w_xy = jnp.sqrt(1.0), w_h = jnp.sqrt(1.0)
+):
+    """solve_nnls_admm_bootstrap with unit-norm columns (see the block comment above).  Arguments and the
+    returned (N_boot, n_orb) weights are those of solve_nnls_admm_bootstrap."""
+    eps = 1e-8
+    gamma_kin_safe = jnp.where(jnp.abs(gamma_kin) > eps, gamma_kin, 1.0)
+    U_rz  = w_rzphi * A_Rzphi / (sig_Rzphi[:, None] + eps)
+    U_xy_ = w_xy * A_xy / (sig_xy[:, None] + eps)
+    U_h1_ = w_h * A_h1 / (gamma_kin_safe[:, None] * (sig_A1[:, None] + eps))
+    U_h2_ = w_h * A_h2 / (gamma_kin_safe[:, None] * (sig_A2[:, None] + eps))
+    U_h3_ = w_h * A_h3 / (gamma_kin_safe[:, None] * (sig_A3[:, None] + eps))
+    U_h4_ = w_h * A_h4 / (gamma_kin_safe[:, None] * (sig_A4[:, None] + eps))
+    U = jnp.vstack([U_rz, U_xy_, U_h1_, U_h2_, U_h3_, U_h4_])
+
+    n_orb = U.shape[1]
+    reg = lambda_reg / n_orb
+    norm = jnp.sqrt(jnp.sum(U * U, axis=0))
+    D = jnp.where(norm > 0, 1.0 / jnp.where(norm > 0, norm, 1.0), 0.0)        # dead (all-zero) columns stay 0
+    Us = U * D[None, :]
+
+    Q = Us.T @ Us + jnp.diag(reg * D**2)
+    rho = jnp.trace(Q) / n_orb
+    L_chol = jnp.linalg.cholesky(Q + rho * jnp.eye(n_orb, dtype=U.dtype))
+    w_init_val = jnp.sum(y_Rzphi) / n_orb
+    w_init = jnp.where(D > 0, w_init_val / jnp.where(D > 0, D, 1.0), 0.0)
+    alpha = 1.6
+
+    y_rz_shared = w_rzphi * y_Rzphi / (sig_Rzphi + eps)
+
+    def _build_y_vec(y_xy_i, y_h1_i, y_h2_i, y_h3_i, y_h4_i):
+        return jnp.concatenate([y_rz_shared, w_xy * y_xy_i / (sig_xy + eps),
+                                w_h * y_h1_i / (sig_A1 + eps), w_h * y_h2_i / (sig_A2 + eps),
+                                w_h * y_h3_i / (sig_A3 + eps), w_h * y_h4_i / (sig_A4 + eps)])
+
+    y_vecs = jax.vmap(_build_y_vec)(y_xy_boot, y_h1_boot, y_h2_boot, y_h3_boot, y_h4_boot)
+    c_all = -(y_vecs @ Us)
+
+    def admm_scan(c_vec):
+        def admm_step(carry, _):
+            w, z, u = carry
+            w_new = jax.scipy.linalg.cho_solve((L_chol, True), rho * (z - u) - c_vec)
+            w_hat = alpha * w_new + (1.0 - alpha) * z
+            z_new = jnp.maximum(0.0, w_hat + u)
+            return (w_new, z_new, u + w_hat - z_new), None
+        (_, z_final, _), _ = jax.lax.scan(admm_step, (w_init, w_init, jnp.zeros(n_orb, dtype=U.dtype)),
+                                          xs=None, length=maxiter)
+        return z_final * D
+
+    return jax.lax.stop_gradient(jax.vmap(admm_scan)(c_all))
