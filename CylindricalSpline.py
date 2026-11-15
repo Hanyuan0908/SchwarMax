@@ -554,8 +554,9 @@ def get_density(x, y, z, params):
 # UNCHANGED (x1.00).  Measured: m=2 error identical to evaluating the two separately, m=0
 # within 0.06% of the inner-reaching build above R = 0.1 kpc.
 #
-# HOST GRID CAVEAT: the result is hosted on the `Rmin_mm` grid, so below that radius `get_acc`
-# EXTRAPOLATES.  With Rmin_mm = 0.02 the object is valid for R >~ 0.02 kpc.  If orbits sample
+# HOST GRID CAVEAT: the result is hosted on the `Rmin_mm` grid, and below its first node the
+# spline returns ZERO (fill_value=0; measured 2026-11-15: 100% force error at R < 0.02 kpc).
+# With Rmin_mm = 0.02 the object is valid for R >~ 0.02 kpc.  If orbits sample
 # inside that, evaluate the two builds separately and ADD the forces instead (x1.18 on the
 # integration, exact on the production grid).
 #
@@ -593,3 +594,222 @@ def get_phi_m_split(rho_fn, params, NR, NZ, Rmin_m0, Rmin_mm, Rmax, Zmin, Zmax,
     out['Mx_img'] = host['Mx_img'].at[0].set(Mx)
     out['My_img'] = host['My_img'].at[0].set(My)
     return out
+
+
+# ---------------------------------------------------------------------------------------
+# get_phi_m_even -- get_phi_m for a BISYMMETRIC density (rho(x,y,z) = rho(-x,-y,z), e.g. a
+# bar, a bar + disc, a triaxial bulge).  ADDITIVE: get_phi_m above is untouched.
+#
+# Such a density has no odd harmonics, but get_phi_m still integrates m = 1, 3, 5, ... and
+# get_acc / evaluate_phi still evaluate them.  This builds ONLY m = 0, 2, 4, ..., Mmax.
+# The returned dict has the SAME layout as get_phi_m's -- arrays of length Mmax+1, indexed by
+# m, with the odd entries identically zero -- and dict['m'] lists the even m only, so every
+# evaluator (evaluate_phi, get_acc, evaluate_phi_axisymmetric, jax_rho_m_eval) works
+# unchanged and loops over the even m alone.  Mmax = 6: 4 harmonics instead of 7.
+#
+# Do NOT use it for a lopsided density (an m = 1 mode): the odd harmonics are dropped.
+#
+# The quadrature (static flags; both ON by default, both off = the plain build, identical to get_phi_m
+# up to the dropped odd modes).  Measured on a Dattathri+24 BP/X bar + disc + bulge vs AGAMA, NR 50,
+# NZ 30, Mmax 8, N_int 1e4, float32: force error over the stellar mass median 0.14%, 99% 0.52%, bar
+# region 99% 0.41% (AGAMA itself on the same grid: 0.40%), against 1.0% / 13.6% / 28% for the plain
+# build.  Build cost unchanged (0.2 s on CPU), so N_int = 1e4 is enough.
+#   USE Zmin >~ 0.01 kpc (first z node).  Node values are float32 sums of N_int terms (~1e-6 relative
+#   noise); with nodes 1e-3 kpc apart near the plane (Zmin = 1e-3) the spline's a_z there picks up
+#   errors of several % of |a| (99% at |z| < 0.05: 3.0%, against 0.47% at Zmin = 0.01-0.05).  The
+#   quadrature still resolves z' near 0 (its map starts at the first z node).
+#   subtract_singular  The kernel Xi_m ~ -ln((R'-R0)^2 + (z'-z0)^2) / (2 pi R0) near the node, and its
+#                      mirror term ~ -ln((R'-R0)^2 + (z'+z0)^2) / (2 pi R0).  In a THIN layer every z'
+#                      puts a log peak of width |z' -/+ z0| at R' = R0 -- far narrower than the R'
+#                      spacing of the quadrature -- so the fixed Simpson rule gets node values whose
+#                      error jumps from node to node, and the spline's derivative (the force)
+#                      amplifies it.  On each eta row the integrand near R' = R0 is
+#                          S = -rho_m(R0, z') a (dz'/deta) [ln(a^2 (xi-xi0)^2 + (z'-z0)^2) + (z'+z0) term],
+#                      a = dR'/dxi at the node.  S is subtracted from the integrand and its exact
+#                      integral over xi added back row by row, for the direct AND the mirror term, so
+#                      z0 = 0 is just the limit (no special case).  The added-back row integrals have a
+#                      KINK at z' = z0 (a |z'-z0| term), so they are integrated over eta with
+#                      Gauss-Legendre split at the node, not with the Simpson rows (a Simpson sum
+#                      across the kink leaves node-to-node noise that rings in a_z near the plane).  (A point-only subtraction at
+#                      (R0, z0), as AGAMA does for its force integrands, made the force tails WORSE
+#                      here: the mirror term at small z0 stays unresolved.)
+#   (either flag also switches to _kernel_Xi_m_acc, which keeps chi - 1 accurate in float32, and
+#    splines Phi on the z-mirrored grid, so that a_z = 0 on the plane exactly)
+#   direct_density     Evaluate rho_m AT the quadrature points (they are the same for every node, so
+#                      this is N_int * Nphi density calls), instead of interpolating it from the
+#                      coarse node grid -- whose spline also returns ZERO below R[0], dropping the
+#                      central mass from the quadrature (the reason Rmin had to stay at 1e-3).
+#                      subtract_singular REQUIRES it (with the interpolated density the subtraction
+#                      gave max force errors of 8000%).
+def _H_log(X, d):
+    """Antiderivative in X of ln(X^2 + d^2), finite at X = 0 and d = 0."""
+    r2 = X * X + d * d
+    t1 = jnp.where(r2 > 0, X * jnp.log(jnp.where(r2 > 0, r2, 1.0)), 0.0)
+    return t1 - 2.0 * X + 2.0 * d * jnp.arctan(X / jnp.where(d == 0, 1.0, d))
+
+
+def _hypergeom_m_xy(m, x, y):
+    """jax_hypergeom_m with y = 1 - x passed in, so that y keeps its precision when x -> 1 (float32)."""
+    y2 = y*y
+    z = jnp.log(jnp.where(y > 1e-30, y, 1e-30))
+    H0, HI, H1 = HYPERGEOM_0[m], HYPERGEOM_I[m], HYPERGEOM_1[m]
+    val_1 = H0[0] + H0[1] / (x + H0[2] + H0[3] / (x + H0[4] + H0[5] / (x + H0[6] + H0[7] / (x + H0[8]))))
+    val_2 = HI[0] + HI[1] / (x + HI[2] + HI[3] / (x + HI[4] + HI[5] / (x + HI[6] + HI[7] / (x + HI[8]))))
+    val3 = (H1[0] + H1[1]*z + (H1[2] + H1[3]*z) * y +
+            (H1[4] + H1[5]*z + (H1[6] + H1[7]*z) * y + (H1[8] + H1[9]*z) * y2) * y2)
+    return jnp.where(x < X_THRESHOLD1[m], jnp.where(x < X_THRESHOLD0[m], val_1, val_2), val3)
+
+
+def _kernel_Xi_m_acc(m, R, z, Rp, zp):
+    """jax_kernel_Xi_m with chi - 1 = ((R-R')^2 + (z-z')^2) / (2 R R') computed directly.  The original
+    forms chi = (R^2 + R'^2 + dz^2) / (2 R R') and then 1 - 1/chi^2, which in float32 loses everything
+    once chi - 1 < ~1e-7, i.e. at quadrature points close to the node: the log term goes wrong and
+    the node values pick up noise that rings in a_z near the plane (measured: float64 smooth, float32
+    not)."""
+    val_zero = jax.lax.cond(m > 0, lambda: jnp.zeros_like(Rp, dtype=float),
+                            lambda: 1.0 / jnp.sqrt(R*R + Rp*Rp + (z - zp)**2))
+    chim1 = jnp.maximum(((R - Rp)**2 + (z - zp)**2) / (2.0 * R * Rp), 0.0)
+    chi = 1.0 + chim1
+    Q = Q_PREFACTOR[m] / jnp.sqrt(chi) / chi**m * _hypergeom_m_xy(m, 1.0 / (chi*chi), chim1 * (2.0 + chim1) / (chi*chi))
+    val_out = jnp.where(Rp < 1e-3, val_zero, (1.0 / (jnp.pi * jnp.sqrt(R * Rp))) * Q)
+    return jax.lax.cond(R < 1e-3, lambda: val_zero, lambda: val_out)
+
+
+def _phi_node(m, R0, z0, rho_q, rho_line, rho_gl, z_gl, w_gl, Rp, zp, Jmap, W2D, XI, zrow, box, subtract_singular):
+    """Phi_m at one node (R0, z0).  rho_q: rho_m at the quadrature points.  Singular subtraction only:
+    rho_line = rho_m(R0, z') on the quadrature rows z' = zrow; rho_gl = rho_m(R0, z_gl) at this node's
+    Gauss-Legendre points z_gl (weights w_gl in eta), split at z0."""
+    Xi_sum = _kernel_Xi_m_acc(m, R0, z0, Rp, zp) + _kernel_Xi_m_acc(m, R0, z0, Rp, -zp)
+    F = rho_q * Xi_sum * (2.0 * jnp.pi) * Rp * Jmap
+    if not subtract_singular:
+        return -G * jnp.sum(W2D * F)
+    LR = jnp.log(1.0 + box[1] / box[0])
+    LZ = jnp.log(1.0 + box[3] / box[2])
+    a = LR * (box[0] + R0)                                   # dR'/dxi at the node
+    xi0 = jnp.log(1.0 + R0 / box[0]) / LR
+    c = -rho_line * a * LZ * (box[2] + zrow)                 # (n_eta,): coefficient on the Simpson rows
+    X = a * (XI - xi0)                                       # (n_xi, n_eta)
+    S = c[None, :] * (jnp.log(X * X + (zrow - z0)[None, :] ** 2) + jnp.log(X * X + (zrow + z0)[None, :] ** 2))
+    ok = jnp.isfinite(S)                                     # False only at a quadrature point ON the node
+    F = jnp.where(ok, F - jnp.where(ok, S, 0.0), 0.0)
+    # exact xi-integral of S, then eta by Gauss-Legendre split at z0
+    c_gl = -rho_gl * a * LZ * (box[2] + z_gl)
+    row = 0.0
+    for d in (z_gl - z0, z_gl + z0):
+        row = row + (_H_log(a * (1.0 - xi0), d) - _H_log(-a * xi0, d)) / a
+    return -G * (jnp.sum(W2D * F) + jnp.sum(w_gl * c_gl * row))
+
+
+@partial(jax.jit, static_argnames=['rho_fn', 'NR', 'NZ', 'Rmin', 'Rmax', 'Zmin', 'Zmax', 'Mmax', 'Nphi', 'N_int',
+                                   'subtract_singular', 'direct_density'])
+def get_phi_m_even(rho_fn, params, NR, NZ, Rmin, Rmax, Zmin, Zmax, Mmax, Nphi, N_int,
+                   subtract_singular=True, direct_density=True):
+    if subtract_singular and not direct_density:
+        raise ValueError('get_phi_m_even: subtract_singular needs direct_density=True')
+    M_even = np.arange(0, Mmax + 1, 2)
+    M = jnp.asarray(M_even)
+    NM = Mmax + 1
+
+    R = jnp.geomspace(jnp.maximum(Rmin, 1e-3), Rmax, NR)
+
+    Zpos = jnp.geomspace(jnp.maximum(Zmin, 1e-3), Zmax, NZ)
+    Z_nonneg = jnp.concatenate([jnp.array([0.0]), Zpos])
+
+    R0 = R[NR//2]
+
+    Rg, Zg = jnp.meshgrid(R, Z_nonneg, indexing="ij")
+    phi = jnp.linspace(0.0, 2*jnp.pi, Nphi, endpoint=False)
+
+    rho_m = compute_rho_m(Rg, Zg, M, phi, rho_fn, params).transpose(2, 0, 1)   # (len(M_even), NR, NZ+1)
+
+    _R, _z = _Rz_rescale_forward(R, Z_nonneg, R0)
+
+    shape = (NM, len(R), len(Z_nonneg))
+    rho_real, rho_img = jnp.zeros(shape), jnp.zeros(shape)
+    Mx_real, My_real, Mx_img, My_img = jnp.zeros(shape), jnp.zeros(shape), jnp.zeros(shape), jnp.zeros(shape)
+    for k, m in enumerate(M_even):
+        rho_real = rho_real.at[m].set(rho_m[k].real)
+        M_x, M_y = jax_precompute_splines((_R, _z), rho_m[k].real)
+        Mx_real = Mx_real.at[m].set(M_x)
+        My_real = My_real.at[m].set(M_y)
+        rho_img = rho_img.at[m].set(rho_m[k].imag)
+        M_x, M_y = jax_precompute_splines((_R, _z), rho_m[k].imag)
+        Mx_img = Mx_img.at[m].set(M_x)
+        My_img = My_img.at[m].set(M_y)
+
+    base  = np.maximum(9, np.sqrt(np.maximum(16, N_int)).astype(int)).astype(int)
+    base += np.abs(base % 2 - 1).astype(int)  # make it odd
+
+    wxi  = simpson_weights(base)
+    weta = simpson_weights(base)
+    xi  = jnp.linspace(0.0, 1.0, base)
+    eta = jnp.linspace(0.0, 1.0, base)
+    XI, ETA = jnp.meshgrid(xi, eta, indexing="ij")
+    Rp, zp, Jmap = _xieta_to_Rz_jacobian(XI, ETA, jnp.array([R[1], Rmax, Z_nonneg[1], Zmax]))
+    W2D = jnp.einsum('i,j->ij', wxi, weta)
+
+    # the quadrature runs over the even m only; rho_* are indexed by m inside jax_rho_m_eval
+    if not (subtract_singular or direct_density):
+        phi_m = jax.vmap(m_wrapper, in_axes=(0, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None)) \
+                    (M.astype(int), R, Z_nonneg, Rp, zp, _R, _z, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R0, Jmap, W2D)
+    else:
+        box = jnp.array([R[1], Rmax, Z_nonneg[1], Zmax])
+        zrow = zp[0]                                                                  # z' of each eta row
+        Rl, Zl = jnp.meshgrid(R, zrow, indexing='ij')                                 # (NR, n_eta)
+        # per z node: Gauss-Legendre in eta on [0, eta0] and [eta0, 1] (the kink of the row integrals)
+        t, w = np.polynomial.legendre.leggauss(32)
+        t, w = jnp.asarray(0.5 * (t + 1.0)), jnp.asarray(0.5 * w)
+        LZ = jnp.log(1.0 + Zmax / Z_nonneg[1])
+        eta0 = jnp.log(1.0 + Z_nonneg / Z_nonneg[1]) / LZ                              # (NZ+1,)
+        eta_gl = jnp.concatenate([eta0[:, None] * t[None, :], eta0[:, None] + (1.0 - eta0[:, None]) * t[None, :]], axis=1)
+        w_gl = jnp.concatenate([eta0[:, None] * w[None, :], (1.0 - eta0[:, None]) * w[None, :]], axis=1)
+        z_gl = Z_nonneg[1] * (jnp.power(1.0 + Zmax / Z_nonneg[1], eta_gl) - 1.0)        # (NZ+1, 64)
+        Rg3 = jnp.broadcast_to(R[:, None, None], (NR,) + z_gl.shape)
+        Zg3 = jnp.broadcast_to(z_gl[None], (NR,) + z_gl.shape)
+        if direct_density:
+            rho_q = compute_rho_m(Rp, zp, M, phi, rho_fn, params).transpose(2, 0, 1)   # (len(M_even), n_xi, n_eta)
+            rho_line = compute_rho_m(Rl, Zl, M, phi, rho_fn, params).transpose(2, 0, 1) # (len(M_even), NR, n_eta)
+            rho_gl = jnp.moveaxis(compute_rho_m(Rg3, Zg3, M, phi, rho_fn, params), -1, 0)  # (len(M_even), NR, NZ+1, 64)
+        else:
+            interp = lambda m, RR, ZZ: jax_rho_m_eval(m, RR, ZZ, _R, _z, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R0)
+            rho_q = jax.vmap(lambda m: interp(m, Rp, zp))(M.astype(int))
+            rho_line = jax.vmap(lambda m: interp(m, Rl, Zl))(M.astype(int))
+            rho_gl = jax.vmap(lambda m: interp(m, Rg3, Zg3))(M.astype(int))
+        node = lambda m, r0, z0, rq, rl, rg, zg, wg: _phi_node(m, r0, z0, rq, rl, rg, zg, wg, Rp, zp, Jmap, W2D, XI,
+                                                               zrow, box, subtract_singular)
+        phi_m = jax.vmap(lambda m, rq, rl, rg: jax.vmap(lambda r0, rlr, rgr: jax.vmap(
+                    lambda z0, rgz, zg, wg: node(m, r0, z0, rq, rlr, rgz, zg, wg))(Z_nonneg, rgr, z_gl, w_gl))
+                    (R, rl, rg))(M.astype(int), rho_q, rho_line, rho_gl)
+
+    if subtract_singular or direct_density:
+        # Phi is even in z: spline it on the MIRRORED z grid, so that dPhi/dz = 0 at z = 0 exactly.  On
+        # z >= 0 alone the (not-a-knot) spline's slope at the plane is free, and with nodes at z = 0 and
+        # 1e-3 a 3e-6 node difference already puts a spurious a_z(0+-) of several % of |a| there.
+        _z = jnp.concatenate([-_z[:0:-1], _z])
+        phi_m = jnp.concatenate([phi_m[:, :, :0:-1], phi_m], axis=2)
+        shape = (NM, len(R), len(_z))
+
+    phi_real, phi_img = jnp.zeros(shape), jnp.zeros(shape)
+    phi_Mx_real, phi_My_real, phi_Mx_img, phi_My_img = jnp.zeros(shape), jnp.zeros(shape), jnp.zeros(shape), jnp.zeros(shape)
+    for k, m in enumerate(M_even):
+        phi_real = phi_real.at[m].set(phi_m[k].real)
+        M_x, M_y = jax_precompute_splines((_R, _z), phi_m[k].real)
+        phi_Mx_real = phi_Mx_real.at[m].set(M_x)
+        phi_My_real = phi_My_real.at[m].set(M_y)
+        phi_img = phi_img.at[m].set(phi_m[k].imag)
+        M_x, M_y = jax_precompute_splines((_R, _z), phi_m[k].imag)
+        phi_Mx_img = phi_Mx_img.at[m].set(M_x)
+        phi_My_img = phi_My_img.at[m].set(M_y)
+
+    return {
+        'Rgrid': _R,
+        'Zgrid': _z,
+        'R0': jnp.array([R0]),
+        'm': M,
+        'Phi_m_real': phi_real,
+        'Phi_m_img': phi_img,
+        'Mx_real': phi_Mx_real,
+        'My_real': phi_My_real,
+        'Mx_img': phi_Mx_img,
+        'My_img': phi_My_img,
+    }
