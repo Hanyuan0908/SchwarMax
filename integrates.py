@@ -2736,3 +2736,383 @@ _integrate_adaptive_batch_chunked_fourier_dopri5_pm_vmap = jax.vmap(integrate_ad
                             None, None, None,
                             None, None,
                             None))
+
+
+# ======================================================================================
+# LUMINOSITY-WEIGHTED binning (ADDED; nothing above is modified).  The observable
+# channels -- the Voronoi surface density and the GH moments h0..h4 -- deposit
+# dt/Upsilon(R); the 3-D Fourier ring block keeps dt.  Generated from the source text
+# of the dopri5 Fourier pair, so every other line is theirs.
+# ======================================================================================
+@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'chunk_size', 'num_Vbin',
+                                   'num_segments_Rzphi', 'mmax', 'nR_f', 'nZ_f', 'log_R', 'log_z', 'pow_R', 'pow_z',
+                                   'close_inner', 'n_sub', 'inv_ups_fn'))
+def integrate_adaptive_barred_chunked_fourier_dopri5_ml(
+    w0, acc_fn, pot_fn, N_max, T_total,
+    dt_init=0.010, Omega=0.0,
+    atol=1e-8, rtol=2e-5,
+    dt_min=1e-5, dt_max=0.1,
+    num_Vbin=1028, bin_mapping=jnp.zeros(2400, dtype=jnp.int32),
+    num_per_bin=jnp.zeros(1028, dtype=jnp.int32),
+    Rzphi_minmax=jnp.array([[0, 10.], [-3, 3], [-jnp.pi, jnp.pi]]),
+    XY_minmax=jnp.array([[-10., 10.], [-2., 2.]]),
+    nRzphi=jnp.array([10, 6, 6]), nXY=jnp.array([40, 30]),
+    num_segments_Rzphi=360,
+    v0=jnp.zeros(1028), s=jnp.ones(1028) * 5.0,
+    rotation_matrix=jnp.eye(3),
+    chunk_size=500,
+    mmax=6, nR_f=10, nZ_f=6, log_R=True, log_z=True,
+    R_lo_f=0.1, R_hi_f=10.0, z_lo_f=0.05, z_hi_f=3.0,
+    pow_R=None, pow_z=None, close_inner=False,
+    n_sub=4,
+    inv_ups_fn=None,
+):
+    """LUMINOSITY-WEIGHTED variant: the observable channels deposit dt/Upsilon(R).
+
+    inv_ups_fn : callable R -> 1/Upsilon(R), STATIC.  Each dense-output sample contributes
+        dt / Upsilon(R) to the Voronoi surface density and to the five GH sums, instead of dt.
+        The 3-D Fourier ring block keeps dt, so it stays the MASS distribution that is
+        self-consistent with the potential the orbits were integrated in.
+        None reproduces the parent bit-for-bit.
+
+    UNITS.  T_integrated is UNCHANGED (the sum of dt).  It is what makes a library column a
+    PER-UNIT-ORBIT-MASS quantity: dt/T is the fraction of its time the orbit spends at each
+    sample.  With the 1/Upsilon factor the xy and GH columns become LIGHT per unit orbit mass
+    while the Rzphi columns stay MASS per unit orbit mass, so the NNLS weights remain MASSES
+    and  sum_i w_i A_xy,i,b  is the LIGHT in bin b.  The caller therefore passes the observed
+    surface photometry as the xy target with NO conversion (mass_to_light_ratio = 1) and feeds
+    the potential a density that is already Upsilon(R) * light.
+
+    THE SAME Upsilon MUST BE USED IN BOTH PLACES.  A mismatch is silent and would look exactly
+    like a real gradient.
+
+    Parent docstring follows.
+    integrate_adaptive_barred_chunked_fourier with the Dormand-Prince 5(4) dense-output step.
+
+    Same arguments (plus n_sub), Fourier-ring 3-D accumulator, XY/Voronoi bins, GH sums, normalisation,
+    validity test and outputs as integrate_adaptive_barred_chunked_fourier; the step and the sampling are
+    those of integrate_adaptive_barred_chunked_dopri5 (n_sub dense-output states per step, weight dt/n_sub).
+    Galaxy-scale default (rotating-bar test potential, SchwarMAX-OmegaCen/integrator_test):
+    rtol = 2e-5 with N_max = 1800 costs 10,800 force evaluations per orbit (BS2(3) at rtol 1e-4 with
+    5000 steps: 15,000), completes ~47 circular periods (41) and keeps max |dE_J/E_J| at median 5.7e-5,
+    p90 1.8e-4, worst 8.6e-4 (1.0e-3, 2.3e-3, 8.4e-3); the same holds in float32 (6.2e-5, 2.0e-4, 1.5e-3).
+    Star clusters with a central black hole: rtol 1e-7 reaches 1e-4 only in float64; for float32 see
+    docs/devlog_omegacen.md. N_max must be a multiple of chunk_size (checked; 1800 works with 100, 300, 600).
+    """
+    n_chunks = N_max // chunk_size
+    if N_max % chunk_size:
+        raise ValueError(f"N_max = {N_max} is not a multiple of chunk_size = {chunk_size}: only "
+                         f"{n_chunks * chunk_size} steps would be integrated")
+
+    # Precompute grid constants
+    Rzphi_strides = jnp.concatenate([jnp.array([1]), jnp.cumprod(nRzphi[:-1])])
+    XY_strides = jnp.concatenate([jnp.array([1]), jnp.cumprod(nXY[:-1])])
+    area_pixel = ((XY_minmax[0, 1] - XY_minmax[0, 0]) / nXY[0]) * \
+                 ((XY_minmax[1, 1] - XY_minmax[1, 0]) / nXY[1]) * 1e6
+
+    # 4-fold bar symmetry signs
+    sign_sym = jnp.array([
+        [ 1,  1,  1,  1,  1,  1],
+        [ 1,  1, -1,  1,  1, -1],
+        [-1, -1,  1, -1, -1,  1],
+        [-1, -1, -1, -1, -1, -1],
+    ])
+
+    # Initial derivative and E_J
+    k1_init = _deriv_barred(w0, acc_fn, Omega)
+    EJ_0 = _compute_EJ(w0, pot_fn, Omega)
+
+    safety = 0.9
+    dp5_e = jnp.asarray(_DP5_E)
+    dp5_p = jnp.asarray(_DP5_DENSE_P)
+    x_sub = (jnp.arange(n_sub) + 0.5) / n_sub
+    x_pow = jnp.stack([x_sub, x_sub**2, x_sub**3, x_sub**4], axis=1)          # (n_sub, 4)
+
+    # ── Inner scan: one Dormand-Prince 5(4) step with dense output ──
+    def rk_step(carry, _):
+        t, y, dt, k1 = carry
+
+        ks = [k1]
+        for row in _DP5_A:
+            ks.append(_deriv_barred(y + dt * sum(a * k for a, k in zip(row, ks)), acc_fn, Omega))
+        y_new = y + dt * sum(b * k for b, k in zip(_DP5_B, ks))
+        k7 = _deriv_barred(y_new, acc_fn, Omega)                                # FSAL
+        K = jnp.stack(ks + [k7])                                                 # (7, 6)
+
+        err_vec = dt * (dp5_e @ K)
+        scale = atol + rtol * jnp.maximum(jnp.fabs(y), jnp.fabs(y_new))
+        err_norm = jnp.sqrt(jnp.mean((err_vec / scale)**2))
+        accept = err_norm <= 1.0
+
+        # dense output: n_sub states inside [t, t + dt] from the same stages
+        y_dense = y[None, :] + dt * (x_pow @ (dp5_p.T @ K))                    # (n_sub, 6)
+
+        y_out = jnp.where(accept, y_new, y)
+        t_new = jnp.where(accept, t + dt, t)
+        k1_new = jnp.where(accept, k7, k1)
+
+        scale_factor = safety * jnp.power(jnp.maximum(err_norm, 1e-10), -0.2)
+        scale_factor = jnp.clip(scale_factor, 0.2, 5.0)
+        dt_new = jnp.clip(dt * scale_factor, dt_min, dt_max)
+
+        dt_out = jnp.where(accept, dt / n_sub, 0.0) * jnp.ones(n_sub)
+        return (t_new, y_out, dt_new, k1_new), (y_dense, dt_out)
+
+    # ── Bin a chunk of trajectory points (vectorized) ──
+    def bin_chunk(y_chunk, dt_chunk, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc):
+        # Apply 4-fold symmetry: (chunk_size, 6) -> (4*chunk_size, 6)
+        y_sym = (y_chunk[None, :, :] * sign_sym[:, None, :]).reshape(-1, 6)
+        dt_sym = jnp.tile(dt_chunk, 4)
+        # ---- LUMINOSITY weight for the OBSERVABLE channels ------------------------------
+        # All four bar images share R (the symmetry only flips signs), so evaluate
+        # 1/Upsilon once on the chunk and tile it exactly as dt_sym is tiled.
+        if inv_ups_fn is None:
+            w_light = dt_sym
+        else:
+            _R_ml = jnp.sqrt(y_chunk[:, 0]**2 + y_chunk[:, 1]**2)
+            w_light = dt_sym * jnp.tile(inv_ups_fn(_R_ml), 4)
+
+        # --- FOURIER RINGS: (R, |z|) index, uniform in u = v (linear) or log v (log) ---------
+        # ONE IMAGE, NOT FOUR.  The 4-fold bar symmetry sends (x,y,z) to (x,y,-z), (-x,-y,z) and
+        # (-x,-y,-z): all four share R and |z|, and cos(m(phi+pi)) = cos(m phi) for EVEN m, so all
+        # four land on the SAME (ring, mode) entry with the same weight.  Binning y_sym therefore
+        # does exactly 4x the work for exactly the same answer; bin y_chunk and multiply by 4.
+        # VERIFIED numerically against the 4-fold expansion: agreement 7.9e-16 (float64).
+        # This matters because the weight matrix is n_mode WIDE -- at chunk_size 100 the
+        # symmetrised version materialises (400, 7) per chunk per orbit inside a vmapped scan.
+        # The regular-grid path cannot do this: its four images fall in FOUR DIFFERENT phi cells.
+        # NOTE the arctan2 that used to sit here is gone -- the Fourier path never needs phi.
+        R_vals = jnp.sqrt(y_chunk[:, 0]**2 + y_chunk[:, 1]**2)
+        _az = jnp.abs(y_chunk[:, 2])
+        # uniform in a monotonic transform: pow_* (1 linear, 0.5 sqrt) wins over log_*
+        _fR = (lambda v: v**pow_R) if pow_R is not None else ((lambda v: jnp.log(v)) if log_R else (lambda v: v))
+        _fZ = (lambda v: v**pow_z) if pow_z is not None else ((lambda v: jnp.log(v)) if log_z else (lambda v: v))
+        _uR = _fR(jnp.maximum(R_vals, R_lo_f)); _aR = _fR(R_lo_f); _bR = _fR(R_hi_f)
+        _uZ = _fZ(jnp.maximum(_az, z_lo_f));   _aZ = _fZ(z_lo_f); _bZ = _fZ(z_hi_f)
+        _iR = jnp.clip(jnp.floor((_uR - _aR)/(_bR - _aR)*nR_f).astype(jnp.int32), 0, nR_f - 1)
+        _iZ = jnp.clip(jnp.floor((_uZ - _aZ)/(_bZ - _aZ)*nZ_f).astype(jnp.int32), 0, nZ_f - 1)
+        _ring = _iR + nR_f*_iZ
+        # DROP out-of-box points, exactly as assign_regular_grid does (it sends them to the
+        # sentinel index n_bins.prod(), which segment_sum then discards).  Without this the clip
+        # above dumps every excursion beyond R_hi / above z_hi -- and everything inside R_lo /
+        # below z_lo -- onto the boundary rings, which the analytic target does not contain.
+        # MEASURED on the moregas MAP, log grid R 0.1-10 / |z| 0.05-3: clipping gave
+        # A_0(model)/A_0(target) = 1.276 overall and 1.751 in the outermost ring.
+        # close_inner=True: bin 0 runs 0 -> e_1 -- see fourier3d.fourier_edges.  The UPPER
+        # bounds always stay; beyond R_hi / above z_hi the target genuinely has no cell.
+        _in = (((R_vals < R_hi_f) & (_az < z_hi_f)) if close_inner else
+               ((R_vals >= R_lo_f) & (R_vals < R_hi_f) &
+                (_az >= z_lo_f) & (_az < z_hi_f))).astype(dt_chunk.dtype)
+        _dtm = dt_chunk*_in*4.0            # x4 = the three other bar images, exactly
+        _H = even_harmonics(y_chunk[:, 0], y_chunk[:, 1], mmax)          # (N, 2*(mmax//2))
+        _W = jnp.concatenate([_dtm[:, None], _dtm[:, None]*_H], axis=-1)
+
+        # XY binning (post-rotation)
+        x_pos = y_sym[:, :3]
+        v_vel = y_sym[:, 3:]
+        x_rot = (rotation_matrix @ x_pos.T).T
+        v_rot = (rotation_matrix @ v_vel.T).T
+        XY = jnp.stack([x_rot[:, 0], x_rot[:, 1]], axis=-1)
+
+        XY_indices = assign_regular_grid(XY,
+                                         grid_min=XY_minmax[:, 0],
+                                         grid_max=XY_minmax[:, 1],
+                                         n_bins=nXY,
+                                         strides=XY_strides)
+        Vbin_indices = bin_mapping[XY_indices]
+
+        # GH moment accumulation (unnormalized — we normalize at the end)
+        vz = v_rot[:, 2] * KPCGYR_TO_KMS
+        v0_cell = v0[Vbin_indices]
+        s_cell = s[Vbin_indices]
+        Rzphi_acc = Rzphi_acc + jax.ops.segment_sum(
+            _W, _ring, num_segments=nR_f*nZ_f).ravel()          # ring-major flatten
+        counts_acc = counts_acc + jax.ops.segment_sum(w_light, Vbin_indices, num_segments=num_Vbin)
+
+        _y, _gau = gauss(vz, v0_cell, s_cell)
+        _H0, _H1, _H2, _H3, _H4 = H0(_y), H1(_y), H2(_y), H3(_y), H4(_y)
+
+        h0 = jax.ops.segment_sum(_gau * w_light * _H0, Vbin_indices, num_segments=num_Vbin)
+        h1 = jax.ops.segment_sum(_gau * w_light * _H1, Vbin_indices, num_segments=num_Vbin)
+        h2 = jax.ops.segment_sum(_gau * w_light * _H2, Vbin_indices, num_segments=num_Vbin)
+        h3 = jax.ops.segment_sum(_gau * w_light * _H3, Vbin_indices, num_segments=num_Vbin)
+        h4 = jax.ops.segment_sum(_gau * w_light * _H4, Vbin_indices, num_segments=num_Vbin)
+
+        # h1 = h1 / (h0 + EPSILON)
+        # h2 = h2 / (h0 + EPSILON)
+        # h3 = h3 / (h0 + EPSILON)
+        # h4 = h4 / (h0 + EPSILON)
+
+        sw0_acc = sw0_acc + h0
+        sw1_acc = sw1_acc + h1
+        sw2_acc = sw2_acc + h2
+        sw3_acc = sw3_acc + h3
+        sw4_acc = sw4_acc + h4
+
+        T_acc = T_acc + jnp.sum(dt_sym)
+
+        return Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc
+
+    # ── Outer scan: process one chunk per iteration ──
+    def chunk_body(carry, _):
+        t, y, dt, k1, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc = carry
+
+        # Inner scan: chunk_size RK steps
+        (t_new, y_new, dt_new, k1_new), (y_chunk, dt_chunk) = jax.lax.scan(
+            rk_step, (t, y, dt, k1), xs=None, length=chunk_size
+        )
+
+        # Bin the chunk: (chunk_size, n_sub, 6) dense states -> (chunk_size * n_sub, 6)
+        y_chunk = y_chunk.reshape(-1, 6)
+        dt_chunk = dt_chunk.reshape(-1)
+        Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc = \
+            bin_chunk(y_chunk, dt_chunk, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc)
+
+        return (t_new, y_new, dt_new, k1_new, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc), None
+
+    # Initialize accumulators
+    init_carry = (
+        0.0, w0, dt_init, k1_init,
+        jnp.zeros(num_segments_Rzphi),  # Rzphi_acc
+        jnp.zeros(num_Vbin),            # counts_acc
+        jnp.zeros(num_Vbin),            # sw0_acc
+        jnp.zeros(num_Vbin),            # sw1_acc
+        jnp.zeros(num_Vbin),            # sw2_acc
+        jnp.zeros(num_Vbin),            # sw3_acc
+        jnp.zeros(num_Vbin),            # sw4_acc
+        0.0,                            # T_acc
+    )
+
+    (t_final, y_final, _, _, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc), _ = \
+        jax.lax.scan(chunk_body, init_carry, xs=None, length=n_chunks)
+
+    # ── Orbit-level validity ──
+    EJ_final = _compute_EJ(y_final, pot_fn, Omega)
+    delta_EJ = jnp.fabs(EJ_final / EJ_0 - 1.0)
+    valid = jnp.where((delta_EJ < 0.1) & (t_final > T_total / 10), 1.0, 0.0)
+
+    # ── Normalize bin-occupancy quantities by T_integrated ──
+    # We deliberately keep the GH moments un-normalised by sw0 (Agama "option b"):
+    # each orbit's contribution per bin is sw_k / T_integrated for k = 0..4.
+    # Dividing by T (rather than dropping the division entirely) keeps the per-orbit
+    # entries O(1) when an orbit weight is O(1), regardless of integration length.
+    T_integrated = T_acc + EPSILON
+    Rzphi_bin_counts = Rzphi_acc / T_integrated
+
+    h0 = sw0_acc / T_integrated
+    h1 = sw1_acc / T_integrated
+    h2 = sw2_acc / T_integrated
+    h3 = sw3_acc / T_integrated
+    h4 = sw4_acc / T_integrated
+    surface_density = (counts_acc / T_integrated) / (num_per_bin * area_pixel + EPSILON)
+
+    n_accepted = T_acc / (dt_init + EPSILON)  # approximate
+
+    # Zero out bad orbits
+    Rzphi_bin_counts = jnp.where(valid > 0.5, Rzphi_bin_counts, jnp.zeros_like(Rzphi_bin_counts))
+    surface_density = jnp.where(valid > 0.5, surface_density, jnp.zeros_like(surface_density))
+    h0 = jnp.where(valid > 0.5, h0, jnp.zeros_like(h0))
+    h1 = jnp.where(valid > 0.5, h1, jnp.zeros_like(h1))
+    h2 = jnp.where(valid > 0.5, h2, jnp.zeros_like(h2))
+    h3 = jnp.where(valid > 0.5, h3, jnp.zeros_like(h3))
+    h4 = jnp.where(valid > 0.5, h4, jnp.zeros_like(h4))
+
+    return Rzphi_bin_counts, surface_density, h0, h1, h2, h3, h4, valid, n_accepted, T_integrated
+
+
+_integrate_adaptive_chunked_fourier_dopri5_ml_vmap = jax.vmap(
+    integrate_adaptive_barred_chunked_fourier_dopri5_ml,
+    in_axes=(
+            0, None, None, None, 0,
+            0, None,
+            None, None,
+            None, None,
+            None, None, None,
+            None, None,
+            None, None, None,
+            None, None, None,
+            None,
+            None, None, None, None, None,
+            None, None, None, None, None, None, None,
+            None, None))   # + inv_ups_fn
+
+def integrate_adaptive_batch_chunked_fourier_dopri5_ml(w0, acc_fn, pot_fn, N_max, T_total,
+                             dt_init=0.010, Omega=0.0,
+                             atol=1e-8, rtol=2e-5,
+                             dt_min=1e-5, dt_max=0.1,
+                             num_Vbin=1028, bin_mapping=jnp.zeros(2400, dtype=jnp.int32),
+                             num_per_bin=jnp.zeros(1028, dtype=jnp.int32),
+                             Rzphi_minmax=jnp.array([[0, 10.], [-3, 3], [-jnp.pi, jnp.pi]]),
+                             XY_minmax=jnp.array([[-10., 10.], [-2., 2.]]),
+                             nRzphi=jnp.array([10, 6, 6]), nXY=jnp.array([40, 30]),
+                             num_segments_Rzphi=360,
+                             v0=jnp.zeros(1028), s=jnp.ones(1028) * 5.0,
+                             rotation_matrix=jnp.eye(3),
+                             chunk_size=500,
+                             mmax=6, nR_f=10, nZ_f=6, log_R=True, log_z=True,
+                             R_lo_f=0.1, R_hi_f=10.0, z_lo_f=0.05, z_hi_f=3.0,
+                             pow_R=None, pow_z=None, close_inner=False, n_sub=4,
+                             inv_ups_fn=None):
+    """Luminosity-weighted batch wrapper; see integrate_adaptive_barred_chunked_fourier_dopri5_ml."""
+
+    Rzphi_bin_counts, surface_density, h0, h1, h2, h3, h4, valid, n_accepted, T_integrated = _integrate_adaptive_chunked_fourier_dopri5_ml_vmap(
+        w0, acc_fn, pot_fn, N_max, T_total,
+        dt_init, Omega, atol, rtol, dt_min, dt_max,
+        num_Vbin, bin_mapping, num_per_bin,
+        Rzphi_minmax, XY_minmax,
+        nRzphi, nXY, num_segments_Rzphi,
+        v0, s, rotation_matrix,
+        chunk_size,
+        mmax, nR_f, nZ_f, log_R, log_z, R_lo_f, R_hi_f, z_lo_f, z_hi_f, pow_R, pow_z,
+        close_inner, n_sub, inv_ups_fn)
+
+    A_Rzphi = Rzphi_bin_counts.T
+    A_xy = surface_density.T
+    A_h0 = h0.T
+    A_h1 = h1.T
+    A_h2 = h2.T
+    A_h3 = h3.T
+    A_h4 = h4.T
+
+    # Uniform average across realisations for the per-particle library entry.
+    # h_k_T = sw_k / T_integrated is linear in the orbit phase-space density,
+    # so a linear (un-weighted) average across jitter realisations is correct.
+    weights = jnp.ones(A_Rzphi.shape[1]) / jnp.maximum(valid.sum(), 1.0)
+    # NOT `+ 0.1`.  That guard was a divide-by-zero epsilon, but it sits in the DENOMINATOR
+    # of the realisation average, so it under-scales the WHOLE design matrix by
+    # n/(n+0.1): 2.44% at n_realizations = 4, and 9.09% at n_realizations = 1, which is what
+    # get_model_with_orbit_acc* forces for the digital twin.  Every chi2 is blind to it (A
+    # shrinks, the NNLS weights grow to compensate) but `mass_per_orbit` comes from the
+    # TARGET, which was never scaled -- so sum(w)*mass_per_orbit came out 10% HIGH and every
+    # twin inherited a flat 10% mass offset with correct shapes.  MEASURED: particle/design
+    # in-box fraction 1.1028 (close_inner twin) and 1.1056 (control) against the predicted
+    # 1.1000.  jnp.maximum keeps the zero-valid case finite; those columns are already
+    # zeroed by the `jnp.where(valid > 0.5, ...)` above, so the guard never rescues data.
+
+    Rzphi_bin_counts_out = A_Rzphi @ weights
+    surface_density_out = A_xy @ weights
+    h0_out = A_h0 @ weights
+    h1_out = A_h1 @ weights
+    h2_out = A_h2 @ weights
+    h3_out = A_h3 @ weights
+    h4_out = A_h4 @ weights
+
+    return Rzphi_bin_counts_out, surface_density_out, h0_out, h1_out, h2_out, h3_out, h4_out, valid.sum()
+
+
+
+_integrate_adaptive_batch_chunked_fourier_dopri5_ml_vmap = jax.vmap(integrate_adaptive_batch_chunked_fourier_dopri5_ml,
+                    in_axes=(
+                            0, None, None, None, 0,
+                            0, None,
+                            None, None,
+                            None, None,
+                            None, None, None,
+                            None, None,
+                            None, None, None,
+                            None, None, None,
+                            None,
+                            None, None, None, None, None,
+                            None, None, None, None, None, None, None,
+                            None, None))   # + inv_ups_fn
+

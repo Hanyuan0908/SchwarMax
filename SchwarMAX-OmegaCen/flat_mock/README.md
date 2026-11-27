@@ -10,6 +10,7 @@ projected major axis is X (`makeRotationMatrix(0, 132, 0)`).
 |---|---|---|
 | MGE of the mock star counts | `fit_mge_counts.py` (astro312) | `data/mocks_flat/mge_counts_<TAG>.json`, `figures/mge_counts_<TAG>.png` |
 | dict_data: bins, maps, surface density, ICs | `make_dict_data.py [N_ORB [KIND [INC [N_REAL [N_BOOT [SEED]]]]]]` | `data/mocks_flat/dict_<TAG>_<KIND>_N<N>_i<INC>[_s<SEED>].npz` |
+| the hybrid fit's dict: the maps with the 10" central hole (their stars are fitted individually) | `make_dict_data.py 5000 gauss 132 1 20 20261022 10` (maps from `ocen_dynamics/mocks_flat/rotated_maps.py TAG RT 10`) | `data/mocks_flat/dict_<TAG>_gauss_N5000_i132_r10.npz`: 234 PM + 169 LOS bins; `{pm,los}_num_per_bin` are the fractional pixel areas outside the hole; `Sigma_{pm,los}_mge` the MGE in the same areas (use as the 2-D target); `gh_rcut` [kpc] for `model_cluster.build_model_cluster_pm_star_sym_rcut` (checks: `../discrete_test/check_r10_dict.py`) |
 | the same mock with the PM rotation kept (no local correction) | `make_dict_data.py 5000 gauss_raw` (maps from `ocen_dynamics/mocks_flat/raw_pm_maps.py`) | `data/mocks_flat/dict_<TAG>_gauss_raw_N5000_i132.npz`: differs from the gauss dict only in the PM arrays (v0_pm has the rotation) |
 | one model (two passes) | `run_model.py DICT [ML= M_bh= M_rem= a_rem= batch= maxiter= twopass=1 out=]` | `results/flat_mock/<out>.npz` |
 | scan in M/L and M_bh | `scan.py DICT [grid=full\|mbh]` | `results/flat_mock/scan_<dict>[_mbh].json` |

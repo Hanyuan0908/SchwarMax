@@ -29,6 +29,7 @@ From [`../docs/DEVELOPMENT.md`](../docs/DEVELOPMENT.md):
 | `data/library_test/` | its initial conditions and library observables (git-ignored) |
 | `flat_mock/` | Schwarzschild models of the flattened mock with `model_cluster.build_model_cluster_pm`: MGE of the counts, dict_data, runs, scans (see its README) |
 | `data/mocks_flat/` | the flattened, rotating mock with a BH (built in `ocen_dynamics/mocks_flat/`), its truth, rotated maps, MGE and dict_data files |
+| `discrete_test/` | the individual-star term: per-star kernels, symmetry copies, the ADMM log-split solver, m_eff of the stars and the AIC over IC seeds and BH masses (see its README for the results) |
 
 ## Mock data (`data/mocks_df/`, 64 MB, git-ignored)
 

@@ -74,7 +74,9 @@ from integrates import (integrate_adaptive_batch_chunked_fourier_dopri5_pm,
 from integrates_star import (integrate_adaptive_batch_chunked_fourier_dopri5_pm_star,
                              _integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_vmap,
                              integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym,
-                             _integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_vmap)
+                             _integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_vmap,
+                             integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_rcut,
+                             _integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_rcut_vmap)
 from nnls import solve_nnls_admm_bootstrap, solve_nnls_admm_bootstrap_scaled
 from model import compute_model_single_GH_vmap
 
@@ -229,7 +231,8 @@ def _mass_density_Rz_factory(light_density_func):
 @partial(jax.jit, static_argnames=('light_density_func', 'potential_func', 'acceleration_func', 'num_LOSbin',
                                    'num_PMbin', 'n_orb_batch', 'N_max', 'n_sub', 'chunk_size', 'mmax', 'nR_f',
                                    'nZ_f', 'log_R', 'log_z', 'close_inner', 'pm_polar', 'use_pm_h1',
-                                   'nnls_maxiter', 'n_phi_t', 'n_sub_t', 'return_design', 'solver'))
+                                   'nnls_maxiter', 'n_phi_t', 'n_sub_t', 'return_design', 'solver',
+                                   'ic_light_density_func'))
 def build_model_cluster_pm(light_density_func, potential_func, acceleration_func,
                            params_halo, dict_data, rotation_matrix, num_LOSbin, num_PMbin,
                            params_baryon=None,
@@ -239,7 +242,8 @@ def build_model_cluster_pm(light_density_func, potential_func, acceleration_func
                            R_lo_f=5e-5, R_hi_f=0.05, z_lo_f=5e-5, z_hi_f=0.05, close_inner=True,
                            n_phi_t=32, n_sub_t=8, sigma_frac_3d=0.02, floor_3d_orb=0.05,
                            pm_polar=True, use_pm_h1=False, v_max_frac=0.9, pos_jitter=0.02, vel_jitter=0.0,
-                           regularization=1.0, nnls_maxiter=500, solver='scaled', return_design=False):
+                           regularization=1.0, nnls_maxiter=500, solver='scaled', return_design=False,
+                           ic_light_density_func=None):
     """Orbit library + NNLS bootstrap fit of one cluster model (see the module docstring).
 
     params_halo: dict(ML, M_bh, M_rem, a_rem); rotation_matrix: utils.makeRotationMatrix(0, inclination, 0) for
@@ -261,6 +265,9 @@ def build_model_cluster_pm(light_density_func, potential_func, acceleration_func
     V, sigma, h1..h4 of every kinematic row (LOS rows first, then PM component 0, then 1, as in the stacked
     data), chi2 of each block for every bootstrap, the fraction of valid orbits, and with return_design the
     design matrices.
+    ic_light_density_func (ADDED 2026-11-23): None (default: the IC velocities use light_density_func, as before) or
+    the tracer density for the IC velocities only (the isotropic Jeans dispersion and T_circ of the initial
+    conditions, e.g. tapered_ic_tracer's); the model's density targets keep light_density_func.
     """
     if params_baryon is None:
         params_baryon = {}
@@ -269,8 +276,9 @@ def build_model_cluster_pm(light_density_func, potential_func, acceleration_func
     ML = params_halo['ML']
 
     # ---------------- initial conditions and timescales
+    _ld_ic = light_density_func if ic_light_density_func is None else ic_light_density_func
     w0, T_circ = cluster_initial_velocities(d['w0_pos'], d['ic_normal'], potential_func, acceleration_func,
-                                            light_density_func, params_baryon, params_halo,
+                                            _ld_ic, params_baryon, params_halo,
                                             v_max_frac=v_max_frac, pos_jitter=pos_jitter, vel_jitter=vel_jitter)
     T_total = N_period * T_circ
     dt_init = T_circ / 100.0
@@ -565,6 +573,32 @@ def cluster_tail_velocities(w0_pos, ic_normal, u, potential_func, acceleration_f
     return jnp.concatenate([pos, v], -1), jnp.interp(E, Ec_t, Tc_t)
 
 
+def tapered_ic_tracer(light_density_func, potential_func, acceleration_func, params_baryon, params_halo,
+                      gamma_in=1.5, rb_factor=0.5):
+    """The tracer density for the IC velocities near a black hole (ADDED 2026-11-23; jittable).
+
+    WHY: the isotropic Jeans dispersion of cluster_initial_velocities uses the light density as the tracer. The MGE
+    light is flat inside its innermost Gaussian (21" for the flat mock), and a flat tracer around a point mass gives
+    sigma^2 = G M / r, i.e. <v^2> = 1.5 v_esc^2: on the mock at the truth, 48% of the main ICs inside 1" were drawn
+    above v_esc (devlog 2026-11-23). An isotropic steady population around a point mass needs a cusp steeper than
+    r^-1/2; the mock's stars have log-slope 1.3-1.5 inside 1".
+    The tracer: nu(r) (1 + (r_b / r)^gamma_in), r = |x|, with r_b = rb_factor x G M_bh / sigma_0^2 and sigma_0^2
+    the isotropic Jeans dispersion at the centre of the same model without the black hole (equator tables). It is
+    the light far outside r_b and a power law r^-gamma_in well inside; without a black hole it is the light.
+    rb_factor 0.5 matched the mock's slope (1.50 / 1.40 / 1.06 / 0.58 at 0.12 / 1.15 / 3.85 / 11.5", truth 1.52 /
+    1.32 / 0.95 / 0.54) and gave sigma 0.85-0.95 x the mock's from 0.1" to 40".
+    Only the IC velocities use it (build_model_cluster_*'s ic_light_density_func); the model's density targets do
+    not. Returns (the tracer function (x, y, z, params_baryon) -> density, r_b [kpc])."""
+    no_bh = dict(params_halo, M_bh=0.0 * params_halo['M_bh'])
+    sig2_0 = _equator_tables(potential_func, acceleration_func, light_density_func, params_baryon, no_bh)[4][0]
+    r_b = rb_factor * G_KPC * params_halo['M_bh'] / sig2_0
+
+    def tracer(x, y, z, pb):
+        r = jnp.sqrt(x * x + y * y + z * z + 1e-30)
+        return light_density_func(x, y, z, pb) * (1.0 + (r_b / r) ** gamma_in)
+    return tracer, r_b
+
+
 def build_model_cluster_pm_star_sym(light_density_func, potential_func, acceleration_func,
                            params_halo, dict_data, rotation_matrix, num_LOSbin, num_PMbin,
                            params_baryon=None,
@@ -638,6 +672,343 @@ def build_model_cluster_pm_star_sym(light_density_func, potential_func, accelera
         lib = library(_integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_vmap, w0, T_total, dt_init)
     else:                            # batches one after another (laptop RAM)
         lib = jax.lax.map(lambda a: library(integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym, *a),
+                          (w0, T_total, dt_init), batch_size=n_orb_batch)
+    (Rzphi, sd_los, h0_los, h1_los, h2_los, h3_los, h4_los, n_valid, sd_pm, h_pm,
+     Rzphi_t, sd_los_t, h0_t, h1_t, h2_t, h3_t, h4_t, sd_pm_t, h_pm_t, star_a, star_m) = lib
+    # columns: the integrated orbits (main, then tail), then their counter-rotating twins in the same order
+    n_int = Rzphi.shape[0]
+    cat = lambda a, b: jnp.concatenate([a, b], axis=0)                   # noqa: E731
+    Rzphi, sd_los, sd_pm, h_pm = cat(Rzphi, Rzphi_t), cat(sd_los, sd_los_t), cat(sd_pm, sd_pm_t), cat(h_pm, h_pm_t)
+    h0_los, h1_los, h2_los, h3_los, h4_los = (cat(a, b) for a, b in zip((h0_los, h1_los, h2_los, h3_los, h4_los),
+                                                                        (h0_t, h1_t, h2_t, h3_t, h4_t)))
+    n_valid, T_circ = cat(n_valid, n_valid), cat(T_circ, T_circ)
+    star_a = cat(star_a[:, 0], star_a[:, 1])                             # (2 N_int, 2 half, 2 flip, n_fh, n_xi, n_star)
+    star_m = cat(star_m, star_m)
+    col_twin = jnp.repeat(jnp.arange(2, dtype=jnp.int32), n_int)
+    col_tail = jnp.tile((jnp.arange(n_int) >= n_main).astype(jnp.int32), 2)
+
+    A_Rzphi = Rzphi.T                                                     # (n_3d, N)
+    A_xy = sd_pm.T                                                        # (nPM, N) mass per pc^2 per unit weight
+    A_h = [jnp.concatenate([h_los.T, h_pm[:, 0, :, k].T, h_pm[:, 1, :, k].T])
+           for k, h_los in enumerate((h0_los, h1_los, h2_los, h3_los, h4_los))]   # each (nLOS + 2 nPM, N)
+    n_orb = A_Rzphi.shape[1]
+
+    # ---------------- 3-D target: Fourier modes of M/L x the MGE light in the rings
+    modes = target_fourier_modes(fourier_edges(R_lo_f, R_hi_f, nR_f, log=log_R, close_inner=close_inner),
+                                 fourier_edges(z_lo_f, z_hi_f, nZ_f, log=log_z, close_inner=close_inner),
+                                 _mass_density_Rz_factory(light_density_func), dict(ML=ML), mmax,
+                                 -jnp.pi, jnp.pi, n_phi=n_phi_t, n_sub=n_sub_t)
+    y_Rzphi = modes.ravel()
+    sig_Rzphi = fourier_sigma_a0(modes, sigma_frac_3d).ravel()
+
+    # ---------------- 2-D density (PM bins) and kinematic data, stacked LOS | PM0 | PM1
+    def clean(v, e):
+        bad = ~jnp.isfinite(v) | ~jnp.isfinite(e) | (e <= 0)
+        return jnp.where(bad, 0.0, v), jnp.where(bad, 1e10, e)
+
+    y_xy, sig_xy = clean(d['Sigma_pm'] * ML, d['Sigma_pm_err'] * ML)
+    v0_all = jnp.concatenate([d['v0_los'], v0_pm[0], v0_pm[1]])
+    s_all = jnp.concatenate([d['s_los'], s_pm[0], s_pm[1]])
+    zeros = jnp.zeros(nLOS + 2 * nPM)
+    y_h = [zeros, zeros,
+           jnp.concatenate([d['h3_los'], d['h3_pm'][0], d['h3_pm'][1]]),
+           jnp.concatenate([d['h4_los'], d['h4_pm'][0], d['h4_pm'][1]])]
+    e_h = [jnp.concatenate([d[f'eh{k}_los'], d[f'eh{k}_pm'][0], d[f'eh{k}_pm'][1]]) for k in (1, 2, 3, 4)]
+    if not use_pm_h1:
+        e_h[0] = e_h[0].at[nLOS:].set(1e10)
+    yh_clean = [clean(y, e) for y, e in zip(y_h, e_h)]
+    y_h = [a for a, _ in yh_clean]
+    e_h = [b for _, b in yh_clean]
+
+    # ---------------- normalisation and GH normaliser
+    mean_mass_per_orb = jnp.sum(modes[:, 0]) / n_orb
+    y_Rzphi_n = y_Rzphi / mean_mass_per_orb
+    sig_Rzphi_n = jnp.sqrt((sig_Rzphi / mean_mass_per_orb) ** 2 + floor_3d_orb ** 2)   # mean orbit mass = 1 here
+    y_xy_n, sig_xy_n = y_xy / mean_mass_per_orb, sig_xy / mean_mass_per_orb
+    XY = d['XY_minmax']
+    area_pc2 = ((XY[0, 1] - XY[0, 0]) / d['nX_nY'][0]) * ((XY[1, 1] - XY[1, 0]) / d['nX_nY'][1]) * 1e6
+    M_los = d['Sigma_los'] * ML / mean_mass_per_orb * d['los_num_per_bin'] * area_pc2
+    M_pm = d['Sigma_pm'] * ML / mean_mass_per_orb * d['pm_num_per_bin'] * area_pc2
+    M_b = jnp.concatenate([M_los, M_pm, M_pm])
+    norm_GH = 1.0 + y_h[3] * jnp.sqrt(6.0) / 4.0
+    gamma_kin = jnp.where(jnp.isfinite(M_b), M_b, 0.0) / (norm_GH * 2.0 * jnp.sqrt(jnp.pi) * s_all + EPSILON)
+
+    # ---------------- bootstrap NNLS
+    y_xy_boot = y_xy_n[None, :] + d['boot_xy'] * sig_xy_n[None, :]
+    y_h_boot = [y_h[k][None, :] + d['boot_h'][:, k, :] * e_h[k][None, :] for k in range(4)]
+    _solve = solve_nnls_admm_bootstrap_scaled if solver == 'scaled' else solve_nnls_admm_bootstrap
+    weights = _solve(A_Rzphi, A_xy, A_h[1], A_h[2], A_h[3], A_h[4],
+                                        y_Rzphi_n, y_xy_n, gamma_kin,
+                                        y_xy_boot, *y_h_boot,
+                                        sig_Rzphi_n, sig_xy_n, *e_h,
+                                        lambda_reg=regularization, maxiter=nnls_maxiter)
+
+    dens3d, dens2d, h1m, h2m, h3m, h4m, Vm, sm = compute_model_single_GH_vmap(
+        weights, A_Rzphi, A_xy, A_h[1], A_h[2], A_h[3], A_h[4], gamma_kin, v0_all, s_all)
+
+    def chi2(model, y, e):
+        return jnp.sum(jnp.where(e < 1e9, ((model - y) / e) ** 2, 0.0), axis=-1)
+    chi2_parts = dict(
+        rzphi=chi2(dens3d, y_Rzphi_n[None, :], sig_Rzphi_n[None, :]),
+        xy=chi2(dens2d, y_xy_boot, sig_xy_n[None, :]),
+        **{f'h{k + 1}_{c}': chi2(m[:, sl], yb[:, sl], e_h[k][None, sl])
+           for k, (m, yb) in enumerate(zip((h1m, h2m, h3m, h4m), y_h_boot))
+           for c, sl in (('los', slice(0, nLOS)), ('pm0', slice(nLOS, nLOS + nPM)), ('pm1', slice(nLOS + nPM, None)))})
+
+    out = dict(weights=weights, density_3d=y_Rzphi_n, density_3d_model=dens3d, sig_3d=sig_Rzphi_n,
+               surface_density_pm=dens2d * mean_mass_per_orb / ML,
+               surface_density_los=(weights @ sd_los) * mean_mass_per_orb / ML,    # not fitted; for plots
+               h1=h1m, h2=h2m, h3=h3m, h4=h4m, V=Vm, sigma=sm,
+               chi2=chi2_parts, n_valid=n_valid, valid_fraction=jnp.mean(n_valid > 0),
+               mean_mass_per_orb=mean_mass_per_orb, T_circ=T_circ[:, 0], gamma_kin=gamma_kin,
+               star_a=star_a, star_m=star_m, col_twin=col_twin, col_tail=col_tail)
+    if return_design:
+        out.update(A_Rzphi=A_Rzphi, A_xy=A_xy, A_h0=A_h[0], A_h1=A_h[1], A_h2=A_h[2], A_h3=A_h[3], A_h4=A_h[4],
+                   w0=w0, y_Rzphi_n=y_Rzphi_n, sig_Rzphi_n=sig_Rzphi_n, y_xy_n=y_xy_n, sig_xy_n=sig_xy_n,
+                   y_h=jnp.stack(y_h), e_h=jnp.stack(e_h))
+    return out
+
+
+def build_model_cluster_pm_star_sym_rcut(light_density_func, potential_func, acceleration_func,
+                           params_halo, dict_data, rotation_matrix, num_LOSbin, num_PMbin,
+                           params_baryon=None,
+                           n_orb_batch=None, N_max=4000, n_sub=4, chunk_size=100, N_period=50.0,
+                           rtol=1e-6, atol=1e-14, dt_min=1e-14, dt_max=3e-3,
+                           mmax=0, nR_f=18, nZ_f=18, log_R=True, log_z=True,
+                           R_lo_f=5e-5, R_hi_f=0.05, z_lo_f=5e-5, z_hi_f=0.05, close_inner=True,
+                           n_phi_t=32, n_sub_t=8, sigma_frac_3d=0.02, floor_3d_orb=0.05,
+                           pm_polar=True, use_pm_h1=False, v_max_frac=0.9, pos_jitter=0.02, vel_jitter=0.0,
+                           regularization=1.0, nnls_maxiter=500, solver='scaled', return_design=False,
+                                star_data=None, star_fh=(0.1,), star_hmin=1e-6, star_block=100,
+                                    tail_f=(0.3, 0.9), ic_light_density_func=None):
+    """build_model_cluster_pm_star_sym with a central hole in the binned channels (ADDED 2026-11-04): if dict_data
+    has 'gh_rcut' [kpc] (flat_mock/make_dict_data.py RCUT), the model's light at sky radius < gh_rcut is left out of
+    the LOS/PM GH sums and of the surface densities (integrates_star.*_sym_rcut), as the data maps leave out the
+    discrete stars there; the dict's {pm,los}_num_per_bin are then the bins' fractional pixel areas outside the hole.
+    Without 'gh_rcut' it is build_model_cluster_pm_star_sym. Arguments and returned keys as that builder.
+    ic_light_density_func (ADDED 2026-11-23): None (default: the IC velocities use light_density_func, as before) or
+    the tracer density for the IC velocities only (the isotropic Jeans dispersion and T_circ of the initial
+    conditions, e.g. tapered_ic_tracer's); the model's density targets keep light_density_func.
+    """
+    if params_baryon is None:
+        params_baryon = {}
+    d = dict_data
+    S = star_data
+    nLOS, nPM = num_LOSbin, num_PMbin
+    ML = params_halo['ML']
+
+    # ---------------- initial conditions and timescales
+    _ld_ic = light_density_func if ic_light_density_func is None else ic_light_density_func
+    w0, T_circ = cluster_initial_velocities(d['w0_pos'], d['ic_normal'], potential_func, acceleration_func,
+                                            _ld_ic, params_baryon, params_halo,
+                                            v_max_frac=v_max_frac, pos_jitter=pos_jitter, vel_jitter=vel_jitter)
+    n_main = w0.shape[0]
+    if 'tail_pos' in d:                  # extra orbits for the velocity tails (sample_cluster_ic_tail)
+        w0_t, T_t = cluster_tail_velocities(d['tail_pos'], d['tail_normal'], d['tail_u'], potential_func,
+                                            acceleration_func, _ld_ic, params_baryon, params_halo,
+                                            f_lo=tail_f[0], f_hi=tail_f[1], pos_jitter=pos_jitter)
+        w0, T_circ = jnp.concatenate([w0, w0_t]), jnp.concatenate([T_circ, T_t])
+    T_total = N_period * T_circ
+    dt_init = T_circ / 100.0
+
+    @jax.jit
+    def acc_fn(x, y, z):
+        return acceleration_func(x, y, z, params_baryon, params_halo)
+
+    @jax.jit
+    def pot_fn(x, y, z):
+        return potential_func(x, y, z, params_baryon, params_halo)
+
+    n_mode = 1 + 2 * (mmax // 2)
+    n_3d = nR_f * nZ_f * n_mode
+    dummy_Rzphi = jnp.array([[0.0, 1.0], [-1.0, 1.0], [-jnp.pi, jnp.pi]])
+    v0_pm = d['v0_pm']; s_pm = d['s_pm']
+    gh_rcut = d['gh_rcut'] if 'gh_rcut' in d else 0.0
+
+    def library(integrator, w, T, dt):
+        return integrator(
+            w, acc_fn, pot_fn, N_max, T, dt, 0.0, atol, rtol, dt_min, dt_max,
+            nLOS, d['los_bin_mapping'], d['los_num_per_bin'], dummy_Rzphi, d['XY_minmax'],
+            jnp.array([1, 1, 1]), d['nX_nY'], n_3d,
+            d['v0_los'], d['s_los'], rotation_matrix, chunk_size,
+            mmax, nR_f, nZ_f, log_R, log_z, R_lo_f, R_hi_f, z_lo_f, z_hi_f, None, None, close_inner, n_sub,
+            nPM, d['pm_bin_mapping'], d['pm_num_per_bin'], v0_pm, s_pm, pm_polar,
+            S['XY'], S['v'], S['ivar'], S['lognorm'], star_fh, star_hmin, star_block, gh_rcut)
+
+    if n_orb_batch is None:          # every orbit at once (GPU)
+        lib = library(_integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_rcut_vmap, w0, T_total, dt_init)
+    else:                            # batches one after another (laptop RAM)
+        lib = jax.lax.map(lambda a: library(integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_rcut, *a),
+                          (w0, T_total, dt_init), batch_size=n_orb_batch)
+    (Rzphi, sd_los, h0_los, h1_los, h2_los, h3_los, h4_los, n_valid, sd_pm, h_pm,
+     Rzphi_t, sd_los_t, h0_t, h1_t, h2_t, h3_t, h4_t, sd_pm_t, h_pm_t, star_a, star_m) = lib
+    # columns: the integrated orbits (main, then tail), then their counter-rotating twins in the same order
+    n_int = Rzphi.shape[0]
+    cat = lambda a, b: jnp.concatenate([a, b], axis=0)                   # noqa: E731
+    Rzphi, sd_los, sd_pm, h_pm = cat(Rzphi, Rzphi_t), cat(sd_los, sd_los_t), cat(sd_pm, sd_pm_t), cat(h_pm, h_pm_t)
+    h0_los, h1_los, h2_los, h3_los, h4_los = (cat(a, b) for a, b in zip((h0_los, h1_los, h2_los, h3_los, h4_los),
+                                                                        (h0_t, h1_t, h2_t, h3_t, h4_t)))
+    n_valid, T_circ = cat(n_valid, n_valid), cat(T_circ, T_circ)
+    star_a = cat(star_a[:, 0], star_a[:, 1])                             # (2 N_int, 2 half, 2 flip, n_fh, n_xi, n_star)
+    star_m = cat(star_m, star_m)
+    col_twin = jnp.repeat(jnp.arange(2, dtype=jnp.int32), n_int)
+    col_tail = jnp.tile((jnp.arange(n_int) >= n_main).astype(jnp.int32), 2)
+
+    A_Rzphi = Rzphi.T                                                     # (n_3d, N)
+    A_xy = sd_pm.T                                                        # (nPM, N) mass per pc^2 per unit weight
+    A_h = [jnp.concatenate([h_los.T, h_pm[:, 0, :, k].T, h_pm[:, 1, :, k].T])
+           for k, h_los in enumerate((h0_los, h1_los, h2_los, h3_los, h4_los))]   # each (nLOS + 2 nPM, N)
+    n_orb = A_Rzphi.shape[1]
+
+    # ---------------- 3-D target: Fourier modes of M/L x the MGE light in the rings
+    modes = target_fourier_modes(fourier_edges(R_lo_f, R_hi_f, nR_f, log=log_R, close_inner=close_inner),
+                                 fourier_edges(z_lo_f, z_hi_f, nZ_f, log=log_z, close_inner=close_inner),
+                                 _mass_density_Rz_factory(light_density_func), dict(ML=ML), mmax,
+                                 -jnp.pi, jnp.pi, n_phi=n_phi_t, n_sub=n_sub_t)
+    y_Rzphi = modes.ravel()
+    sig_Rzphi = fourier_sigma_a0(modes, sigma_frac_3d).ravel()
+
+    # ---------------- 2-D density (PM bins) and kinematic data, stacked LOS | PM0 | PM1
+    def clean(v, e):
+        bad = ~jnp.isfinite(v) | ~jnp.isfinite(e) | (e <= 0)
+        return jnp.where(bad, 0.0, v), jnp.where(bad, 1e10, e)
+
+    y_xy, sig_xy = clean(d['Sigma_pm'] * ML, d['Sigma_pm_err'] * ML)
+    v0_all = jnp.concatenate([d['v0_los'], v0_pm[0], v0_pm[1]])
+    s_all = jnp.concatenate([d['s_los'], s_pm[0], s_pm[1]])
+    zeros = jnp.zeros(nLOS + 2 * nPM)
+    y_h = [zeros, zeros,
+           jnp.concatenate([d['h3_los'], d['h3_pm'][0], d['h3_pm'][1]]),
+           jnp.concatenate([d['h4_los'], d['h4_pm'][0], d['h4_pm'][1]])]
+    e_h = [jnp.concatenate([d[f'eh{k}_los'], d[f'eh{k}_pm'][0], d[f'eh{k}_pm'][1]]) for k in (1, 2, 3, 4)]
+    if not use_pm_h1:
+        e_h[0] = e_h[0].at[nLOS:].set(1e10)
+    yh_clean = [clean(y, e) for y, e in zip(y_h, e_h)]
+    y_h = [a for a, _ in yh_clean]
+    e_h = [b for _, b in yh_clean]
+
+    # ---------------- normalisation and GH normaliser
+    mean_mass_per_orb = jnp.sum(modes[:, 0]) / n_orb
+    y_Rzphi_n = y_Rzphi / mean_mass_per_orb
+    sig_Rzphi_n = jnp.sqrt((sig_Rzphi / mean_mass_per_orb) ** 2 + floor_3d_orb ** 2)   # mean orbit mass = 1 here
+    y_xy_n, sig_xy_n = y_xy / mean_mass_per_orb, sig_xy / mean_mass_per_orb
+    XY = d['XY_minmax']
+    area_pc2 = ((XY[0, 1] - XY[0, 0]) / d['nX_nY'][0]) * ((XY[1, 1] - XY[1, 0]) / d['nX_nY'][1]) * 1e6
+    M_los = d['Sigma_los'] * ML / mean_mass_per_orb * d['los_num_per_bin'] * area_pc2
+    M_pm = d['Sigma_pm'] * ML / mean_mass_per_orb * d['pm_num_per_bin'] * area_pc2
+    M_b = jnp.concatenate([M_los, M_pm, M_pm])
+    norm_GH = 1.0 + y_h[3] * jnp.sqrt(6.0) / 4.0
+    gamma_kin = jnp.where(jnp.isfinite(M_b), M_b, 0.0) / (norm_GH * 2.0 * jnp.sqrt(jnp.pi) * s_all + EPSILON)
+
+    # ---------------- bootstrap NNLS
+    y_xy_boot = y_xy_n[None, :] + d['boot_xy'] * sig_xy_n[None, :]
+    y_h_boot = [y_h[k][None, :] + d['boot_h'][:, k, :] * e_h[k][None, :] for k in range(4)]
+    _solve = solve_nnls_admm_bootstrap_scaled if solver == 'scaled' else solve_nnls_admm_bootstrap
+    weights = _solve(A_Rzphi, A_xy, A_h[1], A_h[2], A_h[3], A_h[4],
+                                        y_Rzphi_n, y_xy_n, gamma_kin,
+                                        y_xy_boot, *y_h_boot,
+                                        sig_Rzphi_n, sig_xy_n, *e_h,
+                                        lambda_reg=regularization, maxiter=nnls_maxiter)
+
+    dens3d, dens2d, h1m, h2m, h3m, h4m, Vm, sm = compute_model_single_GH_vmap(
+        weights, A_Rzphi, A_xy, A_h[1], A_h[2], A_h[3], A_h[4], gamma_kin, v0_all, s_all)
+
+    def chi2(model, y, e):
+        return jnp.sum(jnp.where(e < 1e9, ((model - y) / e) ** 2, 0.0), axis=-1)
+    chi2_parts = dict(
+        rzphi=chi2(dens3d, y_Rzphi_n[None, :], sig_Rzphi_n[None, :]),
+        xy=chi2(dens2d, y_xy_boot, sig_xy_n[None, :]),
+        **{f'h{k + 1}_{c}': chi2(m[:, sl], yb[:, sl], e_h[k][None, sl])
+           for k, (m, yb) in enumerate(zip((h1m, h2m, h3m, h4m), y_h_boot))
+           for c, sl in (('los', slice(0, nLOS)), ('pm0', slice(nLOS, nLOS + nPM)), ('pm1', slice(nLOS + nPM, None)))})
+
+    out = dict(weights=weights, density_3d=y_Rzphi_n, density_3d_model=dens3d, sig_3d=sig_Rzphi_n,
+               surface_density_pm=dens2d * mean_mass_per_orb / ML,
+               surface_density_los=(weights @ sd_los) * mean_mass_per_orb / ML,    # not fitted; for plots
+               h1=h1m, h2=h2m, h3=h3m, h4=h4m, V=Vm, sigma=sm,
+               chi2=chi2_parts, n_valid=n_valid, valid_fraction=jnp.mean(n_valid > 0),
+               mean_mass_per_orb=mean_mass_per_orb, T_circ=T_circ[:, 0], gamma_kin=gamma_kin,
+               star_a=star_a, star_m=star_m, col_twin=col_twin, col_tail=col_tail)
+    if return_design:
+        out.update(A_Rzphi=A_Rzphi, A_xy=A_xy, A_h0=A_h[0], A_h1=A_h[1], A_h2=A_h[2], A_h3=A_h[3], A_h4=A_h[4],
+                   w0=w0, y_Rzphi_n=y_Rzphi_n, sig_Rzphi_n=sig_Rzphi_n, y_xy_n=y_xy_n, sig_xy_n=sig_xy_n,
+                   y_h=jnp.stack(y_h), e_h=jnp.stack(e_h))
+    return out
+
+
+def build_model_cluster_pm_star_sym_rcut_fused(light_density_func, potential_func, acceleration_func,
+                           params_halo, dict_data, rotation_matrix, num_LOSbin, num_PMbin,
+                           params_baryon=None,
+                           n_orb_batch=None, N_max=4000, n_sub=4, chunk_size=100, N_period=50.0,
+                           rtol=1e-6, atol=1e-14, dt_min=1e-14, dt_max=3e-3,
+                           mmax=0, nR_f=18, nZ_f=18, log_R=True, log_z=True,
+                           R_lo_f=5e-5, R_hi_f=0.05, z_lo_f=5e-5, z_hi_f=0.05, close_inner=True,
+                           n_phi_t=32, n_sub_t=8, sigma_frac_3d=0.02, floor_3d_orb=0.05,
+                           pm_polar=True, use_pm_h1=False, v_max_frac=0.9, pos_jitter=0.02, vel_jitter=0.0,
+                           regularization=1.0, nnls_maxiter=500, solver='scaled', return_design=False,
+                                star_data=None, star_fh=(0.1,), star_hmin=1e-6, star_block=100,
+                                    tail_f=(0.3, 0.9), star_skip=True, star_interpret=False,
+                                    ic_light_density_func=None):
+    """build_model_cluster_pm_star_sym_rcut with the fused Pallas star kernel (integrates_star_fused; ADDED
+    2026-11-04): the same library and outputs, without the (samples x stars) temporaries of the XLA kernel, so the
+    GPU can integrate every orbit in one vmap. star_skip, star_interpret: see star_kernel_pallas (interpret=True
+    for CPU tests only). Arguments and returned keys as build_model_cluster_pm_star_sym_rcut.
+    ic_light_density_func (ADDED 2026-11-23): None (default: the IC velocities use light_density_func, as before) or
+    the tracer density for the IC velocities only (the isotropic Jeans dispersion and T_circ of the initial
+    conditions, e.g. tapered_ic_tracer's); the model's density targets keep light_density_func.
+    """
+    from integrates_star_fused import (integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_rcut_fused,
+                                       _integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_rcut_fused_vmap)
+    if params_baryon is None:
+        params_baryon = {}
+    d = dict_data
+    S = star_data
+    nLOS, nPM = num_LOSbin, num_PMbin
+    ML = params_halo['ML']
+
+    # ---------------- initial conditions and timescales
+    _ld_ic = light_density_func if ic_light_density_func is None else ic_light_density_func
+    w0, T_circ = cluster_initial_velocities(d['w0_pos'], d['ic_normal'], potential_func, acceleration_func,
+                                            _ld_ic, params_baryon, params_halo,
+                                            v_max_frac=v_max_frac, pos_jitter=pos_jitter, vel_jitter=vel_jitter)
+    n_main = w0.shape[0]
+    if 'tail_pos' in d:                  # extra orbits for the velocity tails (sample_cluster_ic_tail)
+        w0_t, T_t = cluster_tail_velocities(d['tail_pos'], d['tail_normal'], d['tail_u'], potential_func,
+                                            acceleration_func, _ld_ic, params_baryon, params_halo,
+                                            f_lo=tail_f[0], f_hi=tail_f[1], pos_jitter=pos_jitter)
+        w0, T_circ = jnp.concatenate([w0, w0_t]), jnp.concatenate([T_circ, T_t])
+    T_total = N_period * T_circ
+    dt_init = T_circ / 100.0
+
+    @jax.jit
+    def acc_fn(x, y, z):
+        return acceleration_func(x, y, z, params_baryon, params_halo)
+
+    @jax.jit
+    def pot_fn(x, y, z):
+        return potential_func(x, y, z, params_baryon, params_halo)
+
+    n_mode = 1 + 2 * (mmax // 2)
+    n_3d = nR_f * nZ_f * n_mode
+    dummy_Rzphi = jnp.array([[0.0, 1.0], [-1.0, 1.0], [-jnp.pi, jnp.pi]])
+    v0_pm = d['v0_pm']; s_pm = d['s_pm']
+    gh_rcut = d['gh_rcut'] if 'gh_rcut' in d else 0.0
+
+    def library(integrator, w, T, dt):
+        return integrator(
+            w, acc_fn, pot_fn, N_max, T, dt, 0.0, atol, rtol, dt_min, dt_max,
+            nLOS, d['los_bin_mapping'], d['los_num_per_bin'], dummy_Rzphi, d['XY_minmax'],
+            jnp.array([1, 1, 1]), d['nX_nY'], n_3d,
+            d['v0_los'], d['s_los'], rotation_matrix, chunk_size,
+            mmax, nR_f, nZ_f, log_R, log_z, R_lo_f, R_hi_f, z_lo_f, z_hi_f, None, None, close_inner, n_sub,
+            nPM, d['pm_bin_mapping'], d['pm_num_per_bin'], v0_pm, s_pm, pm_polar,
+            S['XY'], S['v'], S['ivar'], S['lognorm'], star_fh, star_hmin, star_block, gh_rcut, star_skip,
+            star_interpret)
+
+    if n_orb_batch is None:          # every orbit at once (GPU)
+        lib = library(_integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_rcut_fused_vmap, w0, T_total, dt_init)
+    else:                            # batches one after another (laptop RAM)
+        lib = jax.lax.map(lambda a: library(integrate_adaptive_batch_chunked_fourier_dopri5_pm_star_sym_rcut_fused, *a),
                           (w0, T_total, dt_init), batch_size=n_orb_batch)
     (Rzphi, sd_los, h0_los, h1_los, h2_los, h3_los, h4_los, n_valid, sd_pm, h_pm,
      Rzphi_t, sd_los_t, h0_t, h1_t, h2_t, h3_t, h4_t, sd_pm_t, h_pm_t, star_a, star_m) = lib

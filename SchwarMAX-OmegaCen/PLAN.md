@@ -204,6 +204,9 @@ From reading the package (README, nnls.py, integrates.py, jeans.py, model.py sig
 
 ## 6. Next steps
 
+Status of the hybrid model (2026-11-20): `discrete_test/README.md` (status) and
+`SESSION_RECORD_2026-11-04_to_11-20.md` (changes, decisions, open items).
+
 1. Prepare inputs: Voronoi maps (PM, LOS) with h1–h4 about per-bin base Gaussians + bootstrap errors; the
    central star table; counts/MGE; the same products for both mocks.
 2. Fit the spherical, non-rotating mocks first (any inclination is valid for a spherical truth): recovery of
