@@ -3,7 +3,7 @@ import jax
 import jax.numpy as jnp
 import jax.scipy as jsp
 import numpy as np
-from utils import (getCartesianFromCylindrical_clockwise,
+from .utils import (getCartesianFromCylindrical_clockwise,
                    getCartesianFromCylindrical_anticlockwise,
                    axisymmetrize_potential)
 from functools import partial
@@ -227,8 +227,7 @@ def get_w0_new_improved(w0, key1, key2, key3, n_particles,
     equations is taken internally, so callers do not have to build it themselves.
 
     ANTICLOCKWISE seeding (Lz > 0), paired with +Omega_bar in the integrator so the bar
-    co-rotates with the stars.  This is the convention of the validated NGC 4371
-    runs.  It is NOT interchangeable with the clockwise/-Omega mirror: the static
+    co-rotates with the stars.  It is NOT interchangeable with the clockwise/-Omega mirror: the static
     projection is identical, but running both through the rotating-frame integration gave
     measurably different fits (every chi2 channel worse by 15-54%), so the mirror symmetry
     does not survive the integration.  Do not "simplify" this back.

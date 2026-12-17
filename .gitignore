@@ -2,6 +2,11 @@ __pycache__/
 *.pyc
 *.pyo
 *.egg-info/
+build/
+dist/
 .ipynb_checkpoints/
+.pytest_cache/
 .DS_Store
-example/ngc4371_milestone_acceptance.pkl
+
+# written by the example notebooks
+examples/outputs/

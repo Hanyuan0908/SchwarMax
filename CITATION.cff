@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use SchwarMAX, please cite the paper below."
+title: SchwarMAX
+version: 1.0.0
+type: software
+license: MIT
+repository-code: "https://github.com/Hanyuan0908/SchwarMax"
+authors: &authors
+  - {family-names: "Zhāng", given-names: "Han-Yuan", orcid: "https://orcid.org/0009-0005-6898-0927"}
+  - {family-names: "Chemaly", given-names: "David", orcid: "https://orcid.org/0009-0001-4503-3071"}
+  - {family-names: "Vasiliev", given-names: "Eugene", orcid: "https://orcid.org/0000-0002-5038-9267"}
+  - {family-names: "Belokurov", given-names: "Vasily", orcid: "https://orcid.org/0000-0002-0038-9584"}
+  - {family-names: "Evans", given-names: "N. Wyn", orcid: "https://orcid.org/0000-0002-5981-7360"}
+  - {family-names: "Shen", given-names: "Juntai", orcid: "https://orcid.org/0000-0001-5604-1643"}
+preferred-citation:
+  type: article
+  title: "SchwarMAX: a GPU-friendly Schwarzschild orbit-superposition modelling framework"
+  journal: "Monthly Notices of the Royal Astronomical Society"
+  year: 2026
+  status: in-press
+  authors: *authors

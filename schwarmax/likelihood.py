@@ -2,10 +2,10 @@ import jax
 import jax.numpy as jnp
 
 from functools import partial
-from utils import logMenc_logc_to_logM_logRs
-from constants import EPSILON
-from model import build_model, model_deltaChi2_jackknife
-from potentials import NFW_potential, MiyamotoNagai_potential, MiyamotoNagai_density, T3_density, T3_potential, V4_density, V4_potential
+from .utils import logMenc_logc_to_logM_logRs
+from .constants import EPSILON
+from .model import build_model, model_deltaChi2_jackknife
+from .potentials import NFW_potential, MiyamotoNagai_potential, MiyamotoNagai_density, T3_density, T3_potential, V4_density, V4_potential
 # ---- Fixed V4 bulge parameters ----
 V4_A, V4_B, V4_L, V4_GAMMA = 0.5, 0.5, 0.1, 0.0
 GAMMA_BAR = 1.0
@@ -346,9 +346,6 @@ def calculate_delta_chi2(params, dict_data, num_Vbin, Rzphi_n_tot):
 # `build_model_acc`, which takes FOUR callables and never branches on what kind
 # of potential it holds, so the same code serves an MGE, a CylindricalSpline, an
 # analytic profile, or any sum of these.
-#
-# This example is the one exercised by `example/test_acceptance_ngc4371.py`,
-# which reproduces the published NGC 4371 best fit to 3.5% on every channel.
 # =============================================================================
 
 
@@ -373,11 +370,11 @@ def make_mge_logL(dict_data, num_Vbin, mge, halo_fixed, grids):
     `params_baryon` -- `params_disk_rho` carries only what `build_model_acc`
     itself reads.
     """
-    import mge_model as MM
-    from model import build_model_acc
-    from CylindricalSpline import evaluate_phi, evaluate_phi_axisymmetric, get_acc
-    from potentials import NFW_acceleration
-    from deprojection import deproject_components
+    from . import mge_model as MM
+    from .model import build_model_acc
+    from .CylindricalSpline import evaluate_phi, evaluate_phi_axisymmetric, get_acc
+    from .potentials import NFW_acceleration
+    from .deprojection import deproject_components
 
     M0, S = jnp.asarray(mge['M']), jnp.asarray(mge['S'])
     P0, Q0 = jnp.asarray(mge['P']), jnp.asarray(mge['Q'])
@@ -431,7 +428,11 @@ def make_mge_logL(dict_data, num_Vbin, mge, halo_fixed, grids):
                   'beta': inc_deg,         # inclination
                   'gamma': bar_deg}        # bar azimuth
 
-        res = build_model_acc(dens, pot, accf, potaxi, p_halo, p_disk,
+        # An MGE with a triaxial bar is NOT axisymmetric, so strictly density_func_axi
+        # should be its m=0 component.  Passing density_func reproduces the behaviour
+        # from before density_func_axi existed; for a genuinely axisymmetric MGE the
+        # two coincide exactly.
+        res = build_model_acc(dens, pot, accf, potaxi, dens, p_halo, p_disk,
                               dict_data, num_Vbin,
                               sigma_frac_3d=0.05, v_sys=v_sys, **grids)
 

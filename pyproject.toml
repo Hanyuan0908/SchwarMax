@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "schwarmax"
+description = "GPU-friendly Schwarzschild orbit-superposition modelling of barred galaxies, in JAX"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "HanYuan Zhang" }, { name = "David Chemaly" }]
+dynamic = ["version"]
+dependencies = ["jax>=0.7.2", "numpy", "scipy", "astropy"]
+
+[project.optional-dependencies]
+cuda = ["jax[cuda12]>=0.7.2"]
+examples = ["emcee", "h5py", "corner", "matplotlib", "tqdm"]
+nbody = ["agama", "cmasher"]
+test = ["pytest", "emcee", "h5py", "corner", "matplotlib", "tqdm"]
+
+[project.urls]
+Repository = "https://github.com/Hanyuan0908/SchwarMax"
+
+[tool.setuptools]
+packages = ["schwarmax"]
+
+[tool.setuptools.dynamic]
+version = { attr = "schwarmax.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore"]

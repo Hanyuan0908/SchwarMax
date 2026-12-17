@@ -5,7 +5,7 @@ import pickle
 from scipy.stats import qmc
 from functools import partial
 
-from constants import G, EPSILON, TWOPI
+from .constants import G, EPSILON, TWOPI
 
 @jax.jit
 def assign_regular_grid(positions, grid_min, grid_max, n_bins, strides):
